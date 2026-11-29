@@ -1,6 +1,6 @@
 # redOps
 
-redOps is a desktop application for planning and running authorized network security assessments. The desktop shell and assessment engine use Rust; the interface uses Vite and JavaScript.
+redOps is a local-first desktop workspace for planning authorized network security assessments. The desktop shell uses Tauri and Rust; the interface uses React, TypeScript, Vite, and Tailwind CSS. The assessment execution backend is still being defined.
 
 ## Run locally
 
@@ -14,4 +14,4 @@ npm run tauri dev
 
 Build a distributable app with `npm run tauri build`.
 
-The current screen is a starter shell. Rust commands exposed to the interface belong in `src/main.rs`; frontend code lives in `src/` and `index.html`. Keep assessment actions explicit and scoped to environments the operator is authorized to test.
+The current interface is a frontend prototype for the assessment-management phase. It uses demo records held in page state; it does not persist assessments or execute network tests. Frontend components live in `src/`, with Tauri's Rust entry point in `src/main.rs`. Keep assessment actions explicit and scoped to environments the operator is authorized to test.
