@@ -1,6 +1,11 @@
 [package]
-name = "redOps"
+name = "redops"
 version = "0.1.0"
 edition = "2024"
+build = "build.rs"
 
 [dependencies]
+tauri = { version = "2" }
+
+[build-dependencies]
+tauri-build = { version = "2" }
