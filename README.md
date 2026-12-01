@@ -14,4 +14,6 @@ npm run tauri dev
 
 Build a distributable app with `npm run tauri build`.
 
-The current interface is a frontend prototype for the assessment-management phase. It uses demo records held in page state; it does not persist assessments or execute network tests. Frontend components live in `src/`, with Tauri's Rust entry point in `src/main.rs`. Keep assessment actions explicit and scoped to environments the operator is authorized to test.
+The current interface is a frontend prototype for the assessment-management phase. It uses demo records held in page state; it does not persist assessments or execute network tests. The React frontend lives in `redOps/frontend/`; Rust backend modules live in `redOps/src/`. Assessment drafts currently live in memory for the app session. Keep assessment actions explicit and scoped to environments the operator is authorized to test.
+
+Backend boundaries are split across `app`, `core`, `safety`, `discovery`, `analysis`, `execution`, `engines`, `defense`, `evidence`, and `reporting`. Only assessment draft creation/listing and its initial authorization/scope gate are wired today; the remaining modules are interfaces for later backend work.

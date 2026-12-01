@@ -7,6 +7,7 @@ build = "build.rs"
 [dependencies]
 tauri = { version = "2", features = [] }
 serde = { version = "1", features = ["derive"] }
+thiserror = "2"
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }

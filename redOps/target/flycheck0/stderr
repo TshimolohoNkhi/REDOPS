@@ -1,5 +1,77 @@
-   0.343512417s  INFO prepare_target{force=false package_id=redops v0.1.0 (/Users/tshimolohoangeliquenkhi/Documents/GitHub/redOps/redOps) target="redops"}: cargo::core::compiler::fingerprint: fingerprint error for redops v0.1.0 (/Users/tshimolohoangeliquenkhi/Documents/GitHub/redOps/redOps)/Check { test: true }/TargetInner { name: "redops", doc: true, ..: with_path("/Users/tshimolohoangeliquenkhi/Documents/GitHub/redOps/redOps/src/main.rs", Edition2024) }
-   0.343705667s  INFO prepare_target{force=false package_id=redops v0.1.0 (/Users/tshimolohoangeliquenkhi/Documents/GitHub/redOps/redOps) target="redops"}: cargo::core::compiler::fingerprint:     err: failed to read `/Users/tshimolohoangeliquenkhi/Documents/GitHub/redOps/redOps/target/debug/.fingerprint/redops-585f7a54718f0b85/test-bin-redops`
+   0.278913958s  INFO prepare_target{force=false package_id=redops v0.1.0 (/Users/tshimolohoangeliquenkhi/Documents/GitHub/redOps/redOps) target="redops"}: cargo::core::compiler::fingerprint: fingerprint error for redops v0.1.0 (/Users/tshimolohoangeliquenkhi/Documents/GitHub/redOps/redOps)/Check { test: false }/TargetInner { name_inferred: true, ..: lib_target("redops", ["lib"], "/Users/tshimolohoangeliquenkhi/Documents/GitHub/redOps/redOps/src/lib.rs", Edition2024) }
+   0.278947125s  INFO prepare_target{force=false package_id=redops v0.1.0 (/Users/tshimolohoangeliquenkhi/Documents/GitHub/redOps/redOps) target="redops"}: cargo::core::compiler::fingerprint:     err: failed to read `/Users/tshimolohoangeliquenkhi/Documents/GitHub/redOps/redOps/target/debug/.fingerprint/redops-a7afb14c16e79e53/lib-redops`
+
+Caused by:
+    No such file or directory (os error 2)
+
+Stack backtrace:
+   0: <std::backtrace::Backtrace>::create
+   1: cargo_util::paths::read_bytes
+   2: cargo_util::paths::read
+   3: cargo::core::compiler::fingerprint::_compare_old_fingerprint
+   4: cargo::core::compiler::fingerprint::prepare_target
+   5: cargo::core::compiler::compile
+   6: <cargo::core::compiler::build_runner::BuildRunner>::compile
+   7: cargo::ops::cargo_compile::compile_ws
+   8: cargo::ops::cargo_compile::compile_with_exec
+   9: cargo::ops::cargo_compile::compile
+  10: cargo::commands::check::exec
+  11: <cargo::cli::Exec>::exec
+  12: cargo::main
+  13: std::sys::backtrace::__rust_begin_short_backtrace::<fn(), ()>
+  14: std::rt::lang_start::<()>::{closure#0}
+  15: std::rt::lang_start_internal
+  16: _main
+   0.313191167s  INFO prepare_target{force=false package_id=redops v0.1.0 (/Users/tshimolohoangeliquenkhi/Documents/GitHub/redOps/redOps) target="redops"}: cargo::core::compiler::fingerprint: fingerprint error for redops v0.1.0 (/Users/tshimolohoangeliquenkhi/Documents/GitHub/redOps/redOps)/Check { test: true }/TargetInner { name_inferred: true, ..: lib_target("redops", ["lib"], "/Users/tshimolohoangeliquenkhi/Documents/GitHub/redOps/redOps/src/lib.rs", Edition2024) }
+   0.313210292s  INFO prepare_target{force=false package_id=redops v0.1.0 (/Users/tshimolohoangeliquenkhi/Documents/GitHub/redOps/redOps) target="redops"}: cargo::core::compiler::fingerprint:     err: failed to read `/Users/tshimolohoangeliquenkhi/Documents/GitHub/redOps/redOps/target/debug/.fingerprint/redops-f0eba5015f3fc0ae/test-lib-redops`
+
+Caused by:
+    No such file or directory (os error 2)
+
+Stack backtrace:
+   0: <std::backtrace::Backtrace>::create
+   1: cargo_util::paths::read_bytes
+   2: cargo_util::paths::read
+   3: cargo::core::compiler::fingerprint::_compare_old_fingerprint
+   4: cargo::core::compiler::fingerprint::prepare_target
+   5: cargo::core::compiler::compile
+   6: <cargo::core::compiler::build_runner::BuildRunner>::compile
+   7: cargo::ops::cargo_compile::compile_ws
+   8: cargo::ops::cargo_compile::compile_with_exec
+   9: cargo::ops::cargo_compile::compile
+  10: cargo::commands::check::exec
+  11: <cargo::cli::Exec>::exec
+  12: cargo::main
+  13: std::sys::backtrace::__rust_begin_short_backtrace::<fn(), ()>
+  14: std::rt::lang_start::<()>::{closure#0}
+  15: std::rt::lang_start_internal
+  16: _main
+   0.314352417s  INFO prepare_target{force=false package_id=redops v0.1.0 (/Users/tshimolohoangeliquenkhi/Documents/GitHub/redOps/redOps) target="redops"}: cargo::core::compiler::fingerprint: fingerprint error for redops v0.1.0 (/Users/tshimolohoangeliquenkhi/Documents/GitHub/redOps/redOps)/Check { test: false }/TargetInner { name: "redops", doc: true, ..: with_path("/Users/tshimolohoangeliquenkhi/Documents/GitHub/redOps/redOps/src/main.rs", Edition2024) }
+   0.314361083s  INFO prepare_target{force=false package_id=redops v0.1.0 (/Users/tshimolohoangeliquenkhi/Documents/GitHub/redOps/redOps) target="redops"}: cargo::core::compiler::fingerprint:     err: failed to read `/Users/tshimolohoangeliquenkhi/Documents/GitHub/redOps/redOps/target/debug/.fingerprint/redops-efe6e7da953b6d75/bin-redops`
+
+Caused by:
+    No such file or directory (os error 2)
+
+Stack backtrace:
+   0: <std::backtrace::Backtrace>::create
+   1: cargo_util::paths::read_bytes
+   2: cargo_util::paths::read
+   3: cargo::core::compiler::fingerprint::_compare_old_fingerprint
+   4: cargo::core::compiler::fingerprint::prepare_target
+   5: cargo::core::compiler::compile
+   6: <cargo::core::compiler::build_runner::BuildRunner>::compile
+   7: cargo::ops::cargo_compile::compile_ws
+   8: cargo::ops::cargo_compile::compile_with_exec
+   9: cargo::ops::cargo_compile::compile
+  10: cargo::commands::check::exec
+  11: <cargo::cli::Exec>::exec
+  12: cargo::main
+  13: std::sys::backtrace::__rust_begin_short_backtrace::<fn(), ()>
+  14: std::rt::lang_start::<()>::{closure#0}
+  15: std::rt::lang_start_internal
+  16: _main
+   0.315325458s  INFO prepare_target{force=false package_id=redops v0.1.0 (/Users/tshimolohoangeliquenkhi/Documents/GitHub/redOps/redOps) target="redops"}: cargo::core::compiler::fingerprint: fingerprint error for redops v0.1.0 (/Users/tshimolohoangeliquenkhi/Documents/GitHub/redOps/redOps)/Check { test: true }/TargetInner { name: "redops", doc: true, ..: with_path("/Users/tshimolohoangeliquenkhi/Documents/GitHub/redOps/redOps/src/main.rs", Edition2024) }
+   0.315335792s  INFO prepare_target{force=false package_id=redops v0.1.0 (/Users/tshimolohoangeliquenkhi/Documents/GitHub/redOps/redOps) target="redops"}: cargo::core::compiler::fingerprint:     err: failed to read `/Users/tshimolohoangeliquenkhi/Documents/GitHub/redOps/redOps/target/debug/.fingerprint/redops-f62cedb0bb771eb5/test-bin-redops`
 
 Caused by:
     No such file or directory (os error 2)
@@ -23,4 +95,4 @@ Stack backtrace:
   15: std::rt::lang_start_internal
   16: _main
     Checking redops v0.1.0 (/Users/tshimolohoangeliquenkhi/Documents/GitHub/redOps/redOps)
-    Finished `dev` profile [unoptimized + debuginfo] target(s) in 1.31s
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 1.20s
