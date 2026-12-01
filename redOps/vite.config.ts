@@ -3,10 +3,10 @@ import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 
 export default defineConfig({
+  root: "frontend",
   plugins: [react(), tailwindcss()],
   clearScreen: false,
   server: {
     strictPort: true,
-    watch: { ignored: ["**/target/**", "**/src-tauri/**"] },
   },
 });
