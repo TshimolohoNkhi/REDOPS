@@ -1,104 +1,121 @@
-use std::{path::Path, sync::Mutex, time::{SystemTime, UNIX_EPOCH}};
-
-use rusqlite::{Connection, params};
+use serde_json::Value;
+use sqlx::{PgPool, postgres::PgPoolOptions};
 
 use crate::{core::Assessment, execution::ScanRun};
 
-/// Keeps assessments and scan results in a local SQLite database.
+/// Holds the shared connection pool for the PostgreSQL database.
+#[derive(Clone)]
 pub struct Storage {
-    connection: Mutex<Connection>,
+    pool: PgPool,
 }
 
 impl Storage {
-    /// Opens the database and creates its tables the first time the app runs.
-    pub fn open(path: impl AsRef<Path>) -> Result<Self, String> {
-        let connection = Connection::open(path).map_err(|error| error.to_string())?;
-        connection.execute_batch(
-            "PRAGMA foreign_keys = ON;
-             CREATE TABLE IF NOT EXISTS assessments (
-                 id TEXT PRIMARY KEY NOT NULL,
-                 payload TEXT NOT NULL,
-                 created_at INTEGER NOT NULL
-             );
-             CREATE TABLE IF NOT EXISTS scan_runs (
-                 id TEXT PRIMARY KEY NOT NULL,
-                 assessment_id TEXT NOT NULL REFERENCES assessments(id) ON DELETE CASCADE,
-                 payload TEXT NOT NULL,
-                 created_at INTEGER NOT NULL
-             );",
-        ).map_err(|error| error.to_string())?;
+    /// Connects to PostgreSQL and creates the tables redOps needs.
+    pub async fn connect(database_url: &str) -> Result<Self, String> {
+        let pool = PgPoolOptions::new()
+            .max_connections(5)
+            .connect(database_url)
+            .await
+            .map_err(|error| format!("Could not connect to PostgreSQL: {error}"))?;
 
-        Ok(Self { connection: Mutex::new(connection) })
+        // Keep the first schema small; we can add migrations as the data model grows.
+        sqlx::query(
+            "CREATE TABLE IF NOT EXISTS assessments (
+                id TEXT PRIMARY KEY,
+                payload JSONB NOT NULL,
+                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+            )",
+        )
+        .execute(&pool)
+        .await
+        .map_err(|error| format!("Could not create assessments table: {error}"))?;
+
+        sqlx::query(
+            "CREATE TABLE IF NOT EXISTS scan_runs (
+                id TEXT PRIMARY KEY,
+                assessment_id TEXT NOT NULL REFERENCES assessments(id) ON DELETE CASCADE,
+                payload JSONB NOT NULL,
+                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+            )",
+        )
+        .execute(&pool)
+        .await
+        .map_err(|error| format!("Could not create scan runs table: {error}"))?;
+
+        Ok(Self { pool })
     }
 
-    /// Saves an assessment so it is still there after the app closes.
-    pub fn save_assessment(&self, assessment: &Assessment) -> Result<(), String> {
-        let payload = serde_json::to_string(assessment).map_err(|error| error.to_string())?;
-        let connection = self.connection.lock().map_err(|_| "Database is unavailable".to_string())?;
-        connection.execute(
-            "INSERT INTO assessments (id, payload, created_at) VALUES (?1, ?2, ?3)
-             ON CONFLICT(id) DO UPDATE SET payload = excluded.payload",
-            params![assessment.id, payload, now_seconds()],
-        ).map_err(|error| error.to_string())?;
+    /// Saves an assessment so it stays available after redOps closes.
+    pub async fn save_assessment(&self, assessment: &Assessment) -> Result<(), String> {
+        let payload = serde_json::to_value(assessment).map_err(|error| error.to_string())?;
+        sqlx::query(
+            "INSERT INTO assessments (id, payload) VALUES ($1, $2)
+             ON CONFLICT (id) DO UPDATE SET payload = EXCLUDED.payload",
+        )
+        .bind(&assessment.id)
+        .bind(payload)
+        .execute(&self.pool)
+        .await
+        .map_err(|error| error.to_string())?;
         Ok(())
     }
 
-    /// Loads every saved assessment, newest first.
-    pub fn list_assessments(&self) -> Result<Vec<Assessment>, String> {
-        let connection = self.connection.lock().map_err(|_| "Database is unavailable".to_string())?;
-        let mut statement = connection.prepare(
+    /// Loads assessments, with the newest one first.
+    pub async fn list_assessments(&self) -> Result<Vec<Assessment>, String> {
+        let rows = sqlx::query_scalar::<_, Value>(
             "SELECT payload FROM assessments ORDER BY created_at DESC",
-        ).map_err(|error| error.to_string())?;
-        let payloads = statement.query_map([], |row| row.get::<_, String>(0))
-            .map_err(|error| error.to_string())?
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(|error| error.to_string())?;
-        payloads.into_iter()
-            .map(|payload| serde_json::from_str(&payload).map_err(|error| error.to_string()))
+        )
+        .fetch_all(&self.pool)
+        .await
+        .map_err(|error| error.to_string())?;
+
+        rows.into_iter()
+            .map(|payload| serde_json::from_value(payload).map_err(|error| error.to_string()))
             .collect()
     }
 
-    /// Finds one assessment by its ID.
-    pub fn get_assessment(&self, id: &str) -> Result<Option<Assessment>, String> {
-        let connection = self.connection.lock().map_err(|_| "Database is unavailable".to_string())?;
-        let payload = connection.query_row(
-            "SELECT payload FROM assessments WHERE id = ?1",
-            [id],
-            |row| row.get::<_, String>(0),
-        ).optional().map_err(|error| error.to_string())?;
-        payload.map(|json| serde_json::from_str(&json).map_err(|error| error.to_string())).transpose()
+    /// Finds one assessment so a scan request can only use its saved targets.
+    pub async fn get_assessment(&self, id: &str) -> Result<Option<Assessment>, String> {
+        let payload = sqlx::query_scalar::<_, Value>(
+            "SELECT payload FROM assessments WHERE id = $1",
+        )
+        .bind(id)
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(|error| error.to_string())?;
+
+        payload
+            .map(|value| serde_json::from_value(value).map_err(|error| error.to_string()))
+            .transpose()
     }
 
-    /// Saves one result so it can be reviewed later.
-    pub fn save_scan_run(&self, run: &ScanRun) -> Result<(), String> {
-        let payload = serde_json::to_string(run).map_err(|error| error.to_string())?;
-        let connection = self.connection.lock().map_err(|_| "Database is unavailable".to_string())?;
-        connection.execute(
-            "INSERT INTO scan_runs (id, assessment_id, payload, created_at) VALUES (?1, ?2, ?3, ?4)",
-            params![run.id, run.assessment_id, payload, run.created_at],
-        ).map_err(|error| error.to_string())?;
+    /// Saves a check result so it can be reviewed later.
+    pub async fn save_scan_run(&self, run: &ScanRun) -> Result<(), String> {
+        let payload = serde_json::to_value(run).map_err(|error| error.to_string())?;
+        sqlx::query(
+            "INSERT INTO scan_runs (id, assessment_id, payload) VALUES ($1, $2, $3)",
+        )
+        .bind(&run.id)
+        .bind(&run.assessment_id)
+        .bind(payload)
+        .execute(&self.pool)
+        .await
+        .map_err(|error| error.to_string())?;
         Ok(())
     }
 
-    /// Loads the saved results for one assessment, newest first.
-    pub fn list_scan_runs(&self, assessment_id: &str) -> Result<Vec<ScanRun>, String> {
-        let connection = self.connection.lock().map_err(|_| "Database is unavailable".to_string())?;
-        let mut statement = connection.prepare(
-            "SELECT payload FROM scan_runs WHERE assessment_id = ?1 ORDER BY created_at DESC",
-        ).map_err(|error| error.to_string())?;
-        let payloads = statement.query_map([assessment_id], |row| row.get::<_, String>(0))
-            .map_err(|error| error.to_string())?
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(|error| error.to_string())?;
-        payloads.into_iter()
-            .map(|payload| serde_json::from_str(&payload).map_err(|error| error.to_string()))
+    /// Loads an assessment's check history, newest first.
+    pub async fn list_scan_runs(&self, assessment_id: &str) -> Result<Vec<ScanRun>, String> {
+        let rows = sqlx::query_scalar::<_, Value>(
+            "SELECT payload FROM scan_runs WHERE assessment_id = $1 ORDER BY created_at DESC",
+        )
+        .bind(assessment_id)
+        .fetch_all(&self.pool)
+        .await
+        .map_err(|error| error.to_string())?;
+
+        rows.into_iter()
+            .map(|payload| serde_json::from_value(payload).map_err(|error| error.to_string()))
             .collect()
     }
 }
-
-/// Uses Unix time so saved runs sort consistently across app restarts.
-fn now_seconds() -> i64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs() as i64
-}
-
-use rusqlite::OptionalExtension;

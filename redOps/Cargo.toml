@@ -9,7 +9,8 @@ tauri = { version = "2", features = [] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"
-rusqlite = { version = "0.43", features = ["bundled"] }
+dotenvy = "0.15"
+sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "tls-rustls-ring-webpki", "postgres", "json"] }
 tokio = { version = "1", features = ["net", "rt", "time"] }
 uuid = { version = "1", features = ["v4", "serde"] }
 

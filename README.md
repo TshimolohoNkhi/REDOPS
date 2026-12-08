@@ -4,7 +4,7 @@ redOps is a local-first desktop workspace for planning authorized network securi
 
 ## Run locally
 
-Prerequisites: Rust, Node.js with npm, and the platform dependencies listed in the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/) guide. On macOS, install Xcode or the Xcode Command Line Tools.
+Prerequisites: Rust, Node.js with npm, PostgreSQL, and the platform dependencies listed in the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/) guide. On macOS, install Xcode or the Xcode Command Line Tools.
 
 ```sh
 cd redOps
@@ -12,10 +12,12 @@ npm install
 npm run tauri dev
 ```
 
+Before starting the app, copy `.env.example` to `.env` and set `DATABASE_URL` to a PostgreSQL database you can use. The app creates its assessment and scan-history tables when it connects.
+
 Build a distributable app with `npm run tauri build`.
 
-The React frontend lives in `redOps/frontend/`; Rust backend modules live in `redOps/src/`. In the Tauri desktop app, the assessment form calls Rust to create and list drafts. Drafts are held in memory for the app session. When opened in a regular browser, the interface uses demo records instead.
+The React frontend lives in `redOps/frontend/`; Rust backend modules live in `redOps/src/`. In the Tauri desktop app, the assessment form calls Rust to create and list drafts. Assessments and scan results are saved in PostgreSQL. When opened in a regular browser, the interface uses demo records instead.
 
-The assessment data model represents Development and Staging environments, local services, hosts, network ranges, scan triggers, and focused/full scan profiles. The Rust commands check for authorization confirmation, targets, and basic target formats. They do not run or schedule scans, save reports, or connect to GitHub/GitLab. The trigger and scan-profile choices are settings only at this stage.
+The assessment data model represents Development and Staging environments, local services, hosts, network ranges, scan triggers, and focused/full scan profiles. The Rust commands check for authorization confirmation, targets, and basic target formats. A manual endpoint check can test one saved host and port and save its result. Network-range scans, automatic schedules, full vulnerability scans, reports, and GitHub/GitLab connections are not active yet. The trigger and scan-profile choices are saved settings only at this stage.
 
 Backend boundaries are split across `app`, `core`, `safety`, `discovery`, `analysis`, `execution`, `engines`, `defense`, `evidence`, and `reporting`. Keep assessment actions scoped to environments the operator is authorized to test.

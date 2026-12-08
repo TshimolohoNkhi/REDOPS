@@ -11,6 +11,9 @@ pub mod safety;
 pub mod storage;
 
 pub fn run() {
+    // Load a local .env file when one exists; the connection string is never stored in source code.
+    let _ = dotenvy::dotenv();
+
     tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
             app::commands::list_assessments,
@@ -21,10 +24,11 @@ pub fn run() {
         .setup(|app| {
             use tauri::Manager;
 
-            // Save the database in the OS's normal app-data folder.
-            let data_dir = app.path().app_data_dir()?;
-            std::fs::create_dir_all(&data_dir)?;
-            let storage = storage::Storage::open(data_dir.join("redops.sqlite"))
+            // DATABASE_URL tells redOps which PostgreSQL server and database to use.
+            let database_url = std::env::var("DATABASE_URL").map_err(|_| {
+                std::io::Error::other("Set DATABASE_URL to your PostgreSQL connection string")
+            })?;
+            let storage = tauri::async_runtime::block_on(storage::Storage::connect(&database_url))
                 .map_err(std::io::Error::other)?;
             app.manage(app::AppState::new(storage));
             Ok(())
