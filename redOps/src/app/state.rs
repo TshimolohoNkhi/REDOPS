@@ -1,10 +1,12 @@
-use std::sync::{Mutex, atomic::AtomicU64};
+use crate::storage::Storage;
 
-use crate::core::Assessment;
-
-/// Application-lifetime state. Persistence will be introduced after the storage model is settled.
-#[derive(Default)]
+/// Shared app state gives each command access to the local database.
 pub struct AppState {
-    pub(crate) assessments: Mutex<Vec<Assessment>>,
-    pub(crate) next_assessment_id: AtomicU64,
+    pub(crate) storage: Storage,
+}
+
+impl AppState {
+    pub fn new(storage: Storage) -> Self {
+        Self { storage }
+    }
 }
