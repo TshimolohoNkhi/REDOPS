@@ -3,7 +3,9 @@ use tauri::State;
 use crate::{
     app::AppState,
     core::{self, Assessment, CreateAssessmentRequest},
-    discovery::{self, DiscoverHostRequest, HostDiscoveryRun},
+    discovery::{
+        self, DiscoverHostRequest, DiscoverNetworkRequest, HostDiscoveryRun, NetworkDiscoveryRun,
+    },
     execution::{self, RunScanRequest, ScanRun},
 };
 
@@ -74,5 +76,31 @@ pub async fn discover_host_ports(
 
     let run = discovery::discover_host(&assessment, &request).await?;
     state.storage.save_discovery_run(&run).await?;
+    Ok(run)
+}
+
+#[tauri::command]
+// This loads old network-range results for the assessment.
+pub async fn list_network_discovery_runs(
+    assessment_id: String,
+    state: State<'_, AppState>,
+) -> Result<Vec<NetworkDiscoveryRun>, String> {
+    state.storage.list_network_discovery_runs(&assessment_id).await
+}
+
+#[tauri::command]
+// This scans only the small private range saved in the assessment and confirmed on screen.
+pub async fn discover_network_range(
+    request: DiscoverNetworkRequest,
+    state: State<'_, AppState>,
+) -> Result<NetworkDiscoveryRun, String> {
+    let assessment = state
+        .storage
+        .get_assessment(&request.assessment_id)
+        .await?
+        .ok_or_else(|| "Assessment not found".to_string())?;
+
+    let run = discovery::discover_network(&assessment, &request).await?;
+    state.storage.save_network_discovery_run(&run).await?;
     Ok(run)
 }

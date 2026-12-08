@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { Activity, Clock3, Play, Radar, ShieldCheck, X } from "lucide-react";
-import type { Assessment, AssessmentEnvironment, AssessmentTarget, HostDiscoveryRun, ScanRun } from "../types";
+import type { Assessment, AssessmentEnvironment, AssessmentTarget, HostDiscoveryRun, NetworkDiscoveryRun, ScanRun } from "../types";
 import { environmentLabel, targetLabel, triggerLabel } from "../types";
 
 type Props = { assessment: Assessment; onClose: () => void };
@@ -30,9 +30,12 @@ const portOutcomeLabel: Record<HostDiscoveryRun["results"][number]["outcome"], s
 export default function AssessmentDetails({ assessment, onClose }: Props) {
   const [runs, setRuns] = useState<ScanRun[]>([]);
   const [discoveryRuns, setDiscoveryRuns] = useState<HostDiscoveryRun[]>([]);
+  const [networkRuns, setNetworkRuns] = useState<NetworkDiscoveryRun[]>([]);
   const [loading, setLoading] = useState(false);
   const [running, setRunning] = useState("");
   const [error, setError] = useState("");
+  const [rangeToConfirm, setRangeToConfirm] = useState<{ environment: AssessmentEnvironment; targetIndex: number } | null>(null);
+  const [rangePermissionConfirmed, setRangePermissionConfirmed] = useState(false);
 
   // Load past results when this assessment is opened.
   useEffect(() => {
@@ -41,10 +44,12 @@ export default function AssessmentDetails({ assessment, onClose }: Props) {
     Promise.all([
       invoke<ScanRun[]>("list_scan_runs", { assessmentId: assessment.id }),
       invoke<HostDiscoveryRun[]>("list_discovery_runs", { assessmentId: assessment.id }),
+      invoke<NetworkDiscoveryRun[]>("list_network_discovery_runs", { assessmentId: assessment.id }),
     ])
-      .then(([checks, discoveries]) => {
+      .then(([checks, discoveries, networkDiscoveries]) => {
         setRuns(checks);
         setDiscoveryRuns(discoveries);
+        setNetworkRuns(networkDiscoveries);
       })
       .catch((cause) => setError(String(cause)))
       .finally(() => setLoading(false));
@@ -98,6 +103,38 @@ export default function AssessmentDetails({ assessment, onClose }: Props) {
     }
   }
 
+  async function startNetworkDiscovery() {
+    if (!rangeToConfirm || !rangePermissionConfirmed || !isTauri()) return;
+    const { environment, targetIndex } = rangeToConfirm;
+    const runningKey = `network-${environment.kind}-${targetIndex}`;
+    setRunning(runningKey);
+    setRangeToConfirm(null);
+    setRangePermissionConfirmed(false);
+    setError("");
+    try {
+      // Rust checks that this is still the saved private range before connecting to anything.
+      const run = await invoke<NetworkDiscoveryRun>("discover_network_range", {
+        request: {
+          assessmentId: assessment.id,
+          environment: environment.kind,
+          targetIndex,
+          confirmed: true,
+        },
+      });
+      setNetworkRuns((current) => [run, ...current]);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause));
+    } finally {
+      setRunning("");
+    }
+  }
+
+  function addressCountFor(target: AssessmentTarget): number | null {
+    const prefix = Number(target.address.split("/")[1]);
+    if (!Number.isInteger(prefix) || prefix < 24 || prefix > 30) return null;
+    return 2 ** (32 - prefix) - 2;
+  }
+
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm" onMouseDown={(event) => event.target === event.currentTarget && onClose()}>
       <section role="dialog" aria-modal="true" aria-labelledby="assessment-details-title" className="max-h-[92vh] w-full max-w-[720px] overflow-y-auto rounded-2xl border border-white/10 bg-[#101012] shadow-2xl shadow-black/70">
@@ -113,7 +150,7 @@ export default function AssessmentDetails({ assessment, onClose }: Props) {
         <div className="space-y-6 px-6 py-5">
           <div className="rounded-xl border border-amber-500/15 bg-amber-500/[0.035] p-4">
             <p className="flex items-center gap-2 text-xs font-medium text-amber-200"><Activity size={14} /> Small discovery checks</p>
-            <p className="mt-1.5 text-[11px] leading-relaxed text-zinc-500">A port check tries one saved port. Host discovery checks 12 common TCP ports on one saved host. Neither checks for vulnerabilities or runs exploits.</p>
+            <p className="mt-1.5 text-[11px] leading-relaxed text-zinc-500">A port check tries one saved port. Host discovery checks 12 common TCP ports on one saved host. A range scan checks those ports across a small private network range. These checks do not test for vulnerabilities or run exploits.</p>
           </div>
 
           <section>
@@ -130,11 +167,15 @@ export default function AssessmentDetails({ assessment, onClose }: Props) {
                       const runningKey = `${environment.kind}-${targetIndex}`;
                       const supported = target.kind !== "network" && target.port !== null;
                       const discoveryKey = `discovery-${environment.kind}-${targetIndex}`;
+                      const networkKey = `network-${environment.kind}-${targetIndex}`;
                       return <div key={`${target.kind}-${target.address}-${target.port}`} className="flex flex-col gap-3 rounded-lg border border-white/[0.06] bg-black/20 px-3 py-3 sm:flex-row sm:items-center sm:justify-between">
                         <div><code className="text-[11px] text-zinc-300">{targetLabel(target)}</code><p className="mt-1 text-[9px] text-zinc-600">{target.kind === "network" ? "Network range" : target.kind === "localService" ? "Local service" : "Host"}</p></div>
                         <div className="flex flex-wrap gap-2">
                           {target.kind === "host" && <button disabled={running !== ""} onClick={() => discoverPorts(environment, targetIndex)} className="inline-flex items-center justify-center gap-2 rounded-lg border border-amber-500/20 bg-amber-500/[0.06] px-3 py-2 text-[10px] font-medium text-amber-200 transition hover:bg-amber-500/[0.12] disabled:cursor-not-allowed disabled:opacity-40">
                             <Radar size={12} /> {running === discoveryKey ? "Checking ports…" : "Find open ports"}
+                          </button>}
+                          {target.kind === "network" && <button disabled={running !== ""} onClick={() => { setRangePermissionConfirmed(false); setRangeToConfirm({ environment, targetIndex }); }} className="inline-flex items-center justify-center gap-2 rounded-lg border border-amber-500/20 bg-amber-500/[0.06] px-3 py-2 text-[10px] font-medium text-amber-200 transition hover:bg-amber-500/[0.12] disabled:cursor-not-allowed disabled:opacity-40">
+                            <Radar size={12} /> {running === networkKey ? "Scanning range…" : "Scan network range"}
                           </button>}
                           <button disabled={!supported || running !== ""} onClick={() => checkTarget(environment, target, targetIndex)} className="inline-flex items-center justify-center gap-2 rounded-lg border border-red-500/20 bg-red-500/[0.08] px-3 py-2 text-[10px] font-medium text-red-200 transition hover:bg-red-500/[0.14] disabled:cursor-not-allowed disabled:opacity-40">
                             <Play size={12} /> {running === runningKey ? "Checking…" : supported ? "Check this port" : "Port check later"}
@@ -164,6 +205,26 @@ export default function AssessmentDetails({ assessment, onClose }: Props) {
             )}
           </section>
 
+          <section>
+            <div className="mb-3 flex items-center justify-between"><h3 className="text-[11px] font-semibold uppercase tracking-[.16em] text-zinc-400">Network range history</h3><span className="text-[10px] text-zinc-600">{networkRuns.length} saved</span></div>
+            {networkRuns.length === 0 ? <div className="rounded-xl border border-dashed border-white/10 px-4 py-6 text-center"><Radar size={17} className="mx-auto mb-2 text-zinc-700" /><p className="text-xs text-zinc-500">No network range scans yet</p><p className="mt-1 text-[10px] text-zinc-700">Save a private range and choose “Scan network range”.</p></div> : (
+              <div className="space-y-3">
+                {networkRuns.map((run) => {
+                  const respondingHosts = run.hosts.filter((host) => host.responded);
+                  const silentHosts = run.hosts.filter((host) => !host.responded);
+                  return <article key={run.id} className="rounded-xl border border-white/[0.07] bg-black/15 p-4">
+                    <div className="flex flex-wrap items-start justify-between gap-2"><div><p className="font-mono text-[11px] text-zinc-300">{run.range}</p><p className="mt-1 text-[9px] text-zinc-600">{environmentLabel[run.environment]} · {new Date(run.createdAt * 1000).toLocaleString()}</p></div><span className="rounded-full border border-white/10 px-2 py-1 text-[9px] text-zinc-500">{respondingHosts.length} responded / {run.addressesChecked} checked</span></div>
+                    {respondingHosts.length === 0 ? <p className="mt-3 text-[10px] text-zinc-500">No devices replied to these port checks. Some devices may block them.</p> : <div className="mt-3 space-y-2">{respondingHosts.map((host) => {
+                      const openPorts = host.results.filter((result) => result.outcome === "open");
+                      return <details key={host.address} className="rounded-lg border border-white/[0.06] bg-white/[0.02] px-3 py-2"><summary className="cursor-pointer text-[10px] text-zinc-300"><code>{host.address}</code><span className="ml-2 text-zinc-600">{openPorts.length ? `Open TCP ports: ${openPorts.map((result) => result.port).join(", ")}` : "Responded; no checked ports were open"}</span></summary><div className="mt-2 grid grid-cols-2 gap-1.5 sm:grid-cols-3">{host.results.map((result) => <span key={result.port} className="rounded-md bg-black/30 px-2 py-1.5 text-[9px] text-zinc-500">TCP {result.port} · <span className={result.outcome === "open" ? "text-emerald-300" : ""}>{portOutcomeLabel[result.outcome]}</span></span>)}</div></details>;
+                    })}</div>}
+                    {silentHosts.length > 0 && <details className="mt-3"><summary className="cursor-pointer text-[9px] text-zinc-600 hover:text-zinc-400">{silentHosts.length} address{silentHosts.length === 1 ? "" : "es"} gave no response</summary><p className="mt-1 text-[9px] text-zinc-700">This does not prove they are offline; a device may block connection attempts.</p></details>}
+                  </article>;
+                })}
+              </div>
+            )}
+          </section>
+
           {error && <p role="alert" className="rounded-lg border border-red-500/20 bg-red-500/[0.06] px-3 py-2 text-xs text-red-300">{error}</p>}
 
           <section>
@@ -178,6 +239,20 @@ export default function AssessmentDetails({ assessment, onClose }: Props) {
           <p className="flex items-center gap-2 border-t border-white/[0.06] pt-4 text-[10px] text-zinc-600"><ShieldCheck size={13} className="text-emerald-700" /> {isTauri() ? "Results are stored in your PostgreSQL database." : "Browser preview results are not saved to PostgreSQL."}</p>
         </div>
       </section>
+      {rangeToConfirm && (() => {
+        const target = rangeToConfirm.environment.targets[rangeToConfirm.targetIndex];
+        const addressCount = target ? addressCountFor(target) : null;
+        return <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/85 p-4 backdrop-blur-sm">
+          <section role="dialog" aria-modal="true" aria-labelledby="range-confirm-title" className="w-full max-w-[440px] rounded-2xl border border-white/10 bg-[#141416] p-5 shadow-2xl">
+            <p className="text-[10px] font-semibold uppercase tracking-[.18em] text-amber-300">Review network scan</p>
+            <h3 id="range-confirm-title" className="mt-2 text-lg font-semibold text-white">Check this private range?</h3>
+            <p className="mt-2 text-xs leading-relaxed text-zinc-400">Range: <code className="text-zinc-200">{target?.address}</code></p>
+            <p className="mt-2 text-xs leading-relaxed text-zinc-500">RedOps will try 12 common TCP ports on up to {addressCount ?? "an unsupported number of"} device addresses. Only private IPv4 ranges from /24 to /30 are supported. This may take a little while.</p>
+            <label className="mt-4 flex cursor-pointer items-start gap-2.5 rounded-lg border border-white/[0.07] bg-black/20 p-3 text-[11px] leading-relaxed text-zinc-400"><input type="checkbox" checked={rangePermissionConfirmed} onChange={(event) => setRangePermissionConfirmed(event.target.checked)} className="mt-0.5 accent-red-500" /><span>I own this range or have permission to check it.</span></label>
+            <div className="mt-5 flex justify-end gap-2"><button onClick={() => { setRangeToConfirm(null); setRangePermissionConfirmed(false); }} className="rounded-lg border border-white/10 px-3 py-2 text-[10px] font-medium text-zinc-400 hover:bg-white/[0.05]">Cancel</button><button disabled={!rangePermissionConfirmed || addressCount === null || running !== ""} onClick={startNetworkDiscovery} className="rounded-lg bg-red-600 px-3 py-2 text-[10px] font-semibold text-white hover:bg-red-500 disabled:cursor-not-allowed disabled:opacity-40">Start scan</button></div>
+          </section>
+        </div>;
+      })()}
     </div>
   );
 }

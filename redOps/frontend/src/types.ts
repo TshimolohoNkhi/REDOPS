@@ -56,6 +56,22 @@ export type HostDiscoveryRun = {
   createdAt: number;
 };
 
+export type DiscoveredHost = {
+  address: string;
+  responded: boolean;
+  results: DiscoveredPort[];
+};
+
+export type NetworkDiscoveryRun = {
+  id: string;
+  assessmentId: string;
+  environment: EnvironmentKind;
+  range: string;
+  addressesChecked: number;
+  hosts: DiscoveredHost[];
+  createdAt: number;
+};
+
 export const environmentLabel: Record<EnvironmentKind, string> = {
   development: "Development",
   staging: "Staging",

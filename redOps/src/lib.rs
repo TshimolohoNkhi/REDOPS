@@ -22,6 +22,8 @@ pub fn run() {
             app::commands::run_target_check,
             app::commands::list_discovery_runs,
             app::commands::discover_host_ports,
+            app::commands::list_network_discovery_runs,
+            app::commands::discover_network_range,
         ])
         .setup(|app| {
             use tauri::Manager;

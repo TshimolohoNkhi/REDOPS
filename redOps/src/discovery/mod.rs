@@ -13,6 +13,8 @@ use crate::core::{Assessment, EnvironmentKind, TargetKind};
 const COMMON_TCP_PORTS: [u16; 12] = [21, 22, 25, 53, 80, 110, 143, 443, 445, 3306, 5432, 8080];
 const PORTS_AT_ONCE: usize = 4;
 const CONNECTION_TIMEOUT: Duration = Duration::from_millis(1200);
+const RANGE_CHECKS_AT_ONCE: usize = 32;
+const RANGE_CONNECTION_TIMEOUT: Duration = Duration::from_millis(500);
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -41,13 +43,44 @@ pub struct DiscoveredPort {
     pub duration_ms: u128,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum PortOutcome {
     Open,
     Closed,
     TimedOut,
     Unreachable,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DiscoverNetworkRequest {
+    pub assessment_id: String,
+    pub environment: EnvironmentKind,
+    pub target_index: usize,
+    // The screen sets this only after the user reviews and confirms the range.
+    pub confirmed: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NetworkDiscoveryRun {
+    pub id: String,
+    pub assessment_id: String,
+    pub environment: EnvironmentKind,
+    pub range: String,
+    pub addresses_checked: usize,
+    pub hosts: Vec<DiscoveredHost>,
+    pub created_at: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DiscoveredHost {
+    pub address: String,
+    // A response means a port accepted or refused a TCP connection.
+    pub responded: bool,
+    pub results: Vec<DiscoveredPort>,
 }
 
 /// Checks a fixed set of TCP ports on one host already saved in the assessment.
@@ -142,6 +175,168 @@ async fn check_port(host: String, port: u16) -> DiscoveredPort {
     )
     .await
     {
+        Ok(Ok(_stream)) => PortOutcome::Open,
+        Ok(Err(error)) if error.kind() == std::io::ErrorKind::ConnectionRefused => {
+            PortOutcome::Closed
+        }
+        Ok(Err(_)) => PortOutcome::Unreachable,
+        Err(_) => PortOutcome::TimedOut,
+    };
+
+    DiscoveredPort {
+        port,
+        outcome,
+        duration_ms: started.elapsed().as_millis(),
+    }
+}
+
+/// Checks common TCP ports across one small, private IPv4 range the user confirmed.
+pub async fn discover_network(
+    assessment: &Assessment,
+    request: &DiscoverNetworkRequest,
+) -> Result<NetworkDiscoveryRun, String> {
+    if !assessment.authorization_confirmed {
+        return Err("Confirm authorization before running discovery".to_string());
+    }
+    if !request.confirmed {
+        return Err("Review and confirm the network range before starting".to_string());
+    }
+
+    let environment = assessment
+        .environments
+        .iter()
+        .find(|item| item.kind == request.environment)
+        .ok_or_else(|| "That environment is not part of this assessment".to_string())?;
+    let target = environment
+        .targets
+        .get(request.target_index)
+        .ok_or_else(|| "That target is not part of this assessment".to_string())?;
+    if !matches!(target.kind, TargetKind::Network) {
+        return Err("Network discovery needs a saved network-range target".to_string());
+    }
+
+    let range = parse_private_range(&target.address)?;
+    let addresses: Vec<String> = (range.first..=range.last)
+        .map(|number| std::net::Ipv4Addr::from(number).to_string())
+        .collect();
+    let mut host_results = vec![Vec::new(); addresses.len()];
+
+    // Make a fixed number of connection attempts at once to keep the scan bounded.
+    let mut probes = Vec::with_capacity(addresses.len() * COMMON_TCP_PORTS.len());
+    for (index, address) in addresses.iter().enumerate() {
+        for port in COMMON_TCP_PORTS {
+            probes.push((index, address.clone(), port));
+        }
+    }
+
+    for group in probes.chunks(RANGE_CHECKS_AT_ONCE) {
+        let mut attempts = JoinSet::new();
+        for (host_index, address, port) in group {
+            let host_index = *host_index;
+            let address = address.clone();
+            let port = *port;
+            attempts.spawn(async move {
+                (
+                    host_index,
+                    check_port_with_timeout(address, port, RANGE_CONNECTION_TIMEOUT).await,
+                )
+            });
+        }
+        while let Some(result) = attempts.join_next().await {
+            let (host_index, port_result) =
+                result.map_err(|error| format!("Port check task failed: {error}"))?;
+            host_results[host_index].push(port_result);
+        }
+    }
+
+    let hosts = addresses
+        .into_iter()
+        .zip(host_results)
+        .map(|(address, mut results)| {
+            results.sort_by_key(|result| result.port);
+            let responded = results.iter().any(|result| {
+                matches!(result.outcome, PortOutcome::Open | PortOutcome::Closed)
+            });
+            DiscoveredHost {
+                address,
+                responded,
+                results,
+            }
+        })
+        .collect();
+
+    Ok(NetworkDiscoveryRun {
+        id: Uuid::new_v4().to_string(),
+        assessment_id: assessment.id.clone(),
+        environment: request.environment,
+        range: target.address.clone(),
+        addresses_checked: range.count,
+        hosts,
+        created_at: SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs() as i64,
+    })
+}
+
+struct PrivateRange {
+    first: u32,
+    last: u32,
+    count: usize,
+}
+
+// Only small RFC1918 private ranges are accepted. The /24 limit keeps the first
+// network scan to at most 254 device addresses.
+fn parse_private_range(value: &str) -> Result<PrivateRange, String> {
+    let (address, prefix) = value
+        .split_once('/')
+        .ok_or_else(|| "Enter a private IPv4 range such as 192.168.1.0/24".to_string())?;
+    let address = address
+        .parse::<std::net::Ipv4Addr>()
+        .map_err(|_| "Use an IPv4 network range such as 192.168.1.0/24".to_string())?;
+    let prefix = prefix
+        .parse::<u8>()
+        .map_err(|_| "Use a range size between /24 and /30".to_string())?;
+    if !(24..=30).contains(&prefix) {
+        return Err("For now, choose a small range from /24 to /30".to_string());
+    }
+
+    let mask = u32::MAX << (32 - prefix);
+    let address_number = u32::from(address);
+    let network = address_number & mask;
+    if network != address_number {
+        return Err("Use the network address, such as 192.168.1.0/24".to_string());
+    }
+    let broadcast = network | !mask;
+    let first = network + 1;
+    let last = broadcast - 1;
+    let first_address = std::net::Ipv4Addr::from(first);
+    let last_address = std::net::Ipv4Addr::from(last);
+    if !is_private_ipv4(first_address) || !is_private_ipv4(last_address) {
+        return Err("Only private local ranges (10.x, 172.16–31.x, or 192.168.x) are allowed".to_string());
+    }
+
+    Ok(PrivateRange {
+        first,
+        last,
+        count: (last - first + 1) as usize,
+    })
+}
+
+fn is_private_ipv4(address: std::net::Ipv4Addr) -> bool {
+    let octets = address.octets();
+    octets[0] == 10
+        || (octets[0] == 172 && (16..=31).contains(&octets[1]))
+        || (octets[0] == 192 && octets[1] == 168)
+}
+
+async fn check_port_with_timeout(
+    host: String,
+    port: u16,
+    duration: Duration,
+) -> DiscoveredPort {
+    let started = Instant::now();
+    let outcome = match timeout(duration, TcpStream::connect((host.as_str(), port))).await {
         Ok(Ok(_stream)) => PortOutcome::Open,
         Ok(Err(error)) if error.kind() == std::io::ErrorKind::ConnectionRefused => {
             PortOutcome::Closed
