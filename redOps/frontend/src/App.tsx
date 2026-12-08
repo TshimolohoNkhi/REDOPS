@@ -61,7 +61,8 @@ export default function App() {
   const [search, setSearch] = useState("");
   const [showForm, setShowForm] = useState(false);
   const [selected, setSelected] = useState<Assessment | null>(null);
-  const [page, setPage] = useState<"overview" | "analytics">("overview");
+  const [page, setPage] = useState<"overview" | "assessments" | "analytics">("overview");
+  const [assessmentNavClicks, setAssessmentNavClicks] = useState(0);
   const [networkRuns, setNetworkRuns] = useState<NetworkDiscoveryRun[]>([]);
   const [analyticsLoading, setAnalyticsLoading] = useState(false);
   const [analyticsError, setAnalyticsError] = useState("");
@@ -99,6 +100,13 @@ export default function App() {
       });
     return () => { cancelled = true; };
   }, [assessments, page, analyticsRefresh]);
+
+  // Bring the assessment list into view after choosing it from the sidebar.
+  useEffect(() => {
+    if (page === "assessments") {
+      document.getElementById("assessment-list")?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+  }, [page, assessmentNavClicks]);
 
   const visibleAssessments = useMemo(() => {
     const term = search.trim().toLowerCase();
@@ -140,9 +148,10 @@ export default function App() {
               <span className={`grid h-6 w-6 place-items-center rounded-md ${page === "overview" ? "bg-red-500/10 text-red-300" : "text-zinc-600 group-hover:text-zinc-300"}`}><Gauge size={13} /></span>
               <span>Overview</span>
             </button>
-            <button onClick={() => setPage("overview")} className="group flex h-9 w-full items-center gap-2.5 rounded-lg px-2.5 text-left text-[10px] text-zinc-500 transition hover:bg-white/[0.035] hover:text-zinc-300">
-              <span className="grid h-6 w-6 place-items-center rounded-md text-zinc-600 group-hover:text-zinc-300"><FolderKanban size={13} /></span>
-              <span>Assessments</span><span className="ml-auto rounded-md bg-white/[0.045] px-1.5 py-0.5 text-[8px] tabular-nums text-zinc-600">{assessments.length}</span>
+            <button onClick={() => { setPage("assessments"); setAssessmentNavClicks((count) => count + 1); }} aria-current={page === "assessments" ? "page" : undefined} className={`group relative flex h-9 w-full items-center gap-2.5 rounded-lg px-2.5 text-left text-[10px] transition ${page === "assessments" ? "bg-red-500/[0.09] font-medium text-red-200" : "text-zinc-500 hover:bg-white/[0.035] hover:text-zinc-300"}`}>
+              {page === "assessments" && <span className="absolute inset-y-2 left-0 w-0.5 rounded-full bg-red-500" />}
+              <span className={`grid h-6 w-6 place-items-center rounded-md ${page === "assessments" ? "bg-red-500/10 text-red-300" : "text-zinc-600 group-hover:text-zinc-300"}`}><FolderKanban size={13} /></span>
+              <span>Assessments</span><span className={`ml-auto rounded-md px-1.5 py-0.5 text-[8px] tabular-nums ${page === "assessments" ? "bg-red-500/10 text-red-200/70" : "bg-white/[0.045] text-zinc-600"}`}>{assessments.length}</span>
             </button>
             <button onClick={() => setPage("analytics")} aria-current={page === "analytics" ? "page" : undefined} className={`group relative flex h-9 w-full items-center gap-2.5 rounded-lg px-2.5 text-left text-[10px] transition ${page === "analytics" ? "bg-red-500/[0.09] font-medium text-red-200" : "text-zinc-500 hover:bg-white/[0.035] hover:text-zinc-300"}`}>
               {page === "analytics" && <span className="absolute inset-y-2 left-0 w-0.5 rounded-full bg-red-500" />}
@@ -184,7 +193,7 @@ export default function App() {
 
       <div className="md:pl-[238px]">
         <header className="sticky top-0 z-20 flex h-[76px] items-center justify-between border-b border-white/[0.06] bg-[#09090a]/90 px-5 backdrop-blur-xl sm:px-8">
-          <div className="flex items-center gap-2 text-[10px] text-zinc-600"><span>redOps</span><ChevronRight size={12} /><span className="text-zinc-300">{page === "analytics" ? "Analytics" : "Overview"}</span></div>
+          <div className="flex items-center gap-2 text-[10px] text-zinc-600"><span>redOps</span><ChevronRight size={12} /><span className="text-zinc-300">{page === "analytics" ? "Analytics" : page === "assessments" ? "Assessments" : "Overview"}</span></div>
           <div className="flex items-center gap-3">
             <div className={`hidden items-center gap-2 rounded-full border px-2.5 py-1.5 sm:flex ${isTauri() ? "border-emerald-500/15 bg-emerald-500/[0.04]" : "border-amber-500/15 bg-amber-500/[0.04]"}`}>
               <span className={`h-1.5 w-1.5 rounded-full ${isTauri() ? "bg-emerald-400" : "bg-amber-400"}`} />
@@ -225,7 +234,7 @@ export default function App() {
             </div>
           </section>
 
-          <section className="grid items-start gap-5 xl:grid-cols-[minmax(0,1.65fr)_minmax(260px,.6fr)]">
+          <section id="assessment-list" className="scroll-mt-24 grid items-start gap-5 xl:grid-cols-[minmax(0,1.65fr)_minmax(260px,.6fr)]">
             <div className="overflow-hidden rounded-2xl border border-white/[0.075] bg-[#0d0d0f]">
               <header className="flex flex-col justify-between gap-4 border-b border-white/[0.06] px-5 py-4 sm:flex-row sm:items-center sm:px-6">
                 <div><div className="flex items-center gap-2"><h2 className="text-[12px] font-semibold text-zinc-200">Assessments</h2><span className="rounded bg-white/[0.05] px-1.5 py-0.5 text-[9px] text-zinc-500">{assessments.length}</span></div><p className="mt-1 text-[9px] text-zinc-600">Projects, targets, and saved check history</p></div>
