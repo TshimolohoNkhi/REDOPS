@@ -30,6 +30,11 @@ export type Assessment = {
 // This is the information the screen sends to the Rust create command.
 export type CreateAssessmentRequest = Omit<Assessment, "id" | "status">;
 
+export type ServiceIdentification = {
+  name: string;
+  evidence: string;
+};
+
 export type ScanRun = {
   id: string;
   assessmentId: string;
@@ -38,6 +43,7 @@ export type ScanRun = {
   port: number;
   outcome: "open" | "closed" | "timedOut" | "unreachable";
   durationMs: number;
+  service: ServiceIdentification | null;
   createdAt: number;
 };
 
@@ -45,6 +51,7 @@ export type DiscoveredPort = {
   port: number;
   outcome: "open" | "closed" | "timedOut" | "unreachable";
   durationMs: number;
+  service: ServiceIdentification | null;
 };
 
 export type HostDiscoveryRun = {
@@ -107,4 +114,9 @@ export function likelyServiceForPort(port: number): string {
     8080: "HTTP alternate",
   };
   return commonServices[port] ?? "Unknown service";
+}
+
+// Show the server's reply when we got one; otherwise make clear this is a guess.
+export function serviceLabel(port: number, service: ServiceIdentification | null): string {
+  return service?.name ?? `Likely ${likelyServiceForPort(port)}`;
 }

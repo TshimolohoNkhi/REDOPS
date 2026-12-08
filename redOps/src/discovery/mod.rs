@@ -42,6 +42,16 @@ pub struct DiscoveredPort {
     pub port: u16,
     pub outcome: PortOutcome,
     pub duration_ms: u128,
+    // Old saved scan results will not have this field yet.
+    #[serde(default)]
+    pub service: Option<ServiceIdentification>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ServiceIdentification {
+    pub name: String,
+    pub evidence: String,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
@@ -183,11 +193,17 @@ async fn check_port(host: String, port: u16) -> DiscoveredPort {
         Ok(Err(_)) => PortOutcome::Unreachable,
         Err(_) => PortOutcome::TimedOut,
     };
+    let service = if matches!(outcome, PortOutcome::Open) {
+        identify_service(&host, port, CONNECTION_TIMEOUT).await
+    } else {
+        None
+    };
 
     DiscoveredPort {
         port,
         outcome,
         duration_ms: started.elapsed().as_millis(),
+        service,
     }
 }
 
@@ -340,12 +356,234 @@ async fn check_port_with_timeout(host: String, port: u16, duration: Duration) ->
         Ok(Err(_)) => PortOutcome::Unreachable,
         Err(_) => PortOutcome::TimedOut,
     };
+    let service = if matches!(outcome, PortOutcome::Open) {
+        identify_service(&host, port, duration).await
+    } else {
+        None
+    };
 
     DiscoveredPort {
         port,
         outcome,
         duration_ms: started.elapsed().as_millis(),
+        service,
     }
+}
+
+/// Tries a small, read-only protocol greeting on an already open port.
+pub async fn identify_service(
+    host: &str,
+    port: u16,
+    timeout_length: Duration,
+) -> Option<ServiceIdentification> {
+    match port {
+        21 | 22 | 25 | 110 | 143 => identify_greeting_service(host, port, timeout_length).await,
+        53 => identify_dns(host, timeout_length).await,
+        80 | 8080 => identify_http(host, port, timeout_length).await,
+        3306 => identify_mysql(host, timeout_length).await,
+        5432 => identify_postgres(host, timeout_length).await,
+        // TLS and SMB need their own handshakes; keep their usual port label as a guess for now.
+        _ => None,
+    }
+}
+
+async fn identify_greeting_service(
+    host: &str,
+    port: u16,
+    timeout_length: Duration,
+) -> Option<ServiceIdentification> {
+    let stream = connect_with_timeout(host, port, timeout_length).await?;
+    let bytes = read_once(&stream, 512, timeout_length).await?;
+    let greeting = String::from_utf8_lossy(&bytes);
+    let first_line = greeting.lines().next()?.trim();
+    let service = match port {
+        21 if first_line.starts_with("220") => "FTP",
+        22 if first_line.starts_with("SSH-") => "SSH",
+        25 if first_line.starts_with("220") => "SMTP",
+        110 if first_line.to_ascii_uppercase().starts_with("+OK") => "POP3",
+        143 if first_line.to_ascii_uppercase().starts_with("* OK") => "IMAP",
+        _ => return None,
+    };
+    Some(ServiceIdentification {
+        name: service.to_string(),
+        evidence: format!("Server greeting: {}", safe_excerpt(first_line)),
+    })
+}
+
+async fn identify_http(
+    host: &str,
+    port: u16,
+    timeout_length: Duration,
+) -> Option<ServiceIdentification> {
+    let stream = connect_with_timeout(host, port, timeout_length).await?;
+    let request = format!("HEAD / HTTP/1.0\r\nHost: {host}\r\nConnection: close\r\n\r\n");
+    if !write_once(&stream, request.as_bytes(), timeout_length).await {
+        return None;
+    }
+    let bytes = read_at_least(&stream, 5, 2048, timeout_length).await?;
+    let response = String::from_utf8_lossy(&bytes);
+    let status = response.lines().next()?.trim();
+    if !status.starts_with("HTTP/") {
+        return None;
+    }
+    let server = response.lines().find_map(|line| {
+        let (name, value) = line.split_once(':')?;
+        name.eq_ignore_ascii_case("server").then(|| value.trim())
+    });
+    let evidence = match server {
+        Some(server) => format!("{status}; Server: {}", safe_excerpt(server)),
+        None => status.to_string(),
+    };
+    Some(ServiceIdentification {
+        name: "HTTP".to_string(),
+        evidence,
+    })
+}
+
+async fn identify_mysql(host: &str, timeout_length: Duration) -> Option<ServiceIdentification> {
+    let stream = connect_with_timeout(host, 3306, timeout_length).await?;
+    let bytes = read_at_least(&stream, 6, 512, timeout_length).await?;
+    // A normal MySQL greeting starts with protocol version 10, then a version string.
+    if bytes.len() < 6 || bytes[4] != 10 {
+        return None;
+    }
+    let version_bytes = bytes[5..].split(|byte| *byte == 0).next()?;
+    let version = String::from_utf8_lossy(version_bytes);
+    Some(ServiceIdentification {
+        name: "MySQL".to_string(),
+        evidence: format!("MySQL server greeting: {}", safe_excerpt(&version)),
+    })
+}
+
+async fn identify_postgres(host: &str, timeout_length: Duration) -> Option<ServiceIdentification> {
+    let stream = connect_with_timeout(host, 5432, timeout_length).await?;
+    // PostgreSQL answers this standard request with S (SSL accepted) or N (not supported).
+    const SSL_REQUEST: [u8; 8] = [0, 0, 0, 8, 4, 210, 22, 47];
+    if !write_once(&stream, &SSL_REQUEST, timeout_length).await {
+        return None;
+    }
+    let response = read_once(&stream, 1, timeout_length).await?;
+    match response.first().copied()? {
+        b'S' => Some(ServiceIdentification {
+            name: "PostgreSQL".to_string(),
+            evidence: "PostgreSQL server accepted its SSL request".to_string(),
+        }),
+        b'N' => Some(ServiceIdentification {
+            name: "PostgreSQL".to_string(),
+            evidence: "PostgreSQL server answered its SSL request".to_string(),
+        }),
+        _ => None,
+    }
+}
+
+async fn identify_dns(host: &str, timeout_length: Duration) -> Option<ServiceIdentification> {
+    let stream = connect_with_timeout(host, 53, timeout_length).await?;
+    // Ask for the reserved redops.invalid name, then check for a DNS-format reply.
+    let mut query = vec![0, 0, 0x52, 0x4f, 0x01, 0, 0, 1, 0, 0, 0, 0, 0, 0];
+    for label in ["redops", "invalid"] {
+        query.push(label.len() as u8);
+        query.extend_from_slice(label.as_bytes());
+    }
+    query.extend_from_slice(&[0, 0, 1, 0, 1]);
+    let message_length = (query.len() - 2) as u16;
+    query[0..2].copy_from_slice(&message_length.to_be_bytes());
+    if !write_once(&stream, &query, timeout_length).await {
+        return None;
+    }
+    let response = read_at_least(&stream, 14, 514, timeout_length).await?;
+    if response.get(2..4)? != &[0x52, 0x4f] || response[4] & 0x80 == 0 {
+        return None;
+    }
+    Some(ServiceIdentification {
+        name: "DNS".to_string(),
+        evidence: "DNS server answered a redops.invalid lookup".to_string(),
+    })
+}
+
+async fn connect_with_timeout(
+    host: &str,
+    port: u16,
+    timeout_length: Duration,
+) -> Option<TcpStream> {
+    timeout(timeout_length, TcpStream::connect((host, port)))
+        .await
+        .ok()?
+        .ok()
+}
+
+async fn write_once(stream: &TcpStream, bytes: &[u8], timeout_length: Duration) -> bool {
+    timeout(timeout_length, async {
+        let mut written = 0;
+        while written < bytes.len() {
+            if stream.writable().await.is_err() {
+                return false;
+            }
+            match stream.try_write(&bytes[written..]) {
+                Ok(0) => return false,
+                Ok(count) => written += count,
+                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => continue,
+                Err(_) => return false,
+            }
+        }
+        true
+    })
+    .await
+    .unwrap_or(false)
+}
+
+async fn read_once(stream: &TcpStream, limit: usize, timeout_length: Duration) -> Option<Vec<u8>> {
+    timeout(timeout_length, async {
+        let mut buffer = vec![0; limit];
+        loop {
+            stream.readable().await.ok()?;
+            match stream.try_read(&mut buffer) {
+                Ok(0) => return None,
+                Ok(count) => {
+                    buffer.truncate(count);
+                    return Some(buffer);
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => continue,
+                Err(_) => return None,
+            }
+        }
+    })
+    .await
+    .ok()?
+}
+
+// Wait until a protocol header is complete, while keeping the read size limited.
+async fn read_at_least(
+    stream: &TcpStream,
+    minimum: usize,
+    limit: usize,
+    timeout_length: Duration,
+) -> Option<Vec<u8>> {
+    timeout(timeout_length, async {
+        let mut bytes = Vec::with_capacity(limit);
+        let mut buffer = [0; 512];
+        while bytes.len() < minimum {
+            stream.readable().await.ok()?;
+            let remaining = (limit - bytes.len()).min(buffer.len());
+            match stream.try_read(&mut buffer[..remaining]) {
+                Ok(0) => return None,
+                Ok(count) => bytes.extend_from_slice(&buffer[..count]),
+                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => continue,
+                Err(_) => return None,
+            }
+        }
+        Some(bytes)
+    })
+    .await
+    .ok()?
+}
+
+// Keep evidence short and remove control characters before showing a server banner.
+fn safe_excerpt(value: &str) -> String {
+    value
+        .chars()
+        .filter(|character| !character.is_control())
+        .take(120)
+        .collect()
 }
 
 // Keep no more than 32 TCP attempts active at the same time.

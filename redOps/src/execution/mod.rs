@@ -7,7 +7,10 @@ use serde::{Deserialize, Serialize};
 use tokio::{net::TcpStream, time::timeout};
 use uuid::Uuid;
 
-use crate::core::{Assessment, EnvironmentKind, TargetKind};
+use crate::{
+    core::{Assessment, EnvironmentKind, TargetKind},
+    discovery::{self, ServiceIdentification},
+};
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -27,10 +30,13 @@ pub struct ScanRun {
     pub port: u16,
     pub outcome: ScanOutcome,
     pub duration_ms: u128,
+    // Older saved scan results will not contain this field.
+    #[serde(default)]
+    pub service: Option<ServiceIdentification>,
     pub created_at: i64,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ScanOutcome {
     Open,
@@ -83,6 +89,11 @@ pub async fn run_target_check(
         Ok(Err(_)) => ScanOutcome::Unreachable,
         Err(_) => ScanOutcome::TimedOut,
     };
+    let service = if matches!(outcome, ScanOutcome::Open) {
+        discovery::identify_service(&target.address, port, Duration::from_millis(1200)).await
+    } else {
+        None
+    };
 
     Ok(ScanRun {
         id: Uuid::new_v4().to_string(),
@@ -92,6 +103,7 @@ pub async fn run_target_check(
         port,
         outcome,
         duration_ms: started.elapsed().as_millis(),
+        service,
         created_at: SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default()

@@ -1,7 +1,7 @@
 import { useMemo } from "react";
 import { Activity, ArrowUpRight, BarChart3, CircleHelp } from "lucide-react";
 import type { Assessment, NetworkDiscoveryRun } from "../types";
-import { environmentLabel, likelyServiceForPort } from "../types";
+import { environmentLabel, serviceLabel } from "../types";
 
 type Props = {
   assessments: Assessment[];
@@ -50,7 +50,7 @@ export default function AnalyticsPage({ assessments, runs, loading, error, onOpe
       for (const host of run.hosts) {
         for (const result of host.results) {
           if (result.outcome !== "open") continue;
-          const service = likelyServiceForPort(result.port);
+          const service = serviceLabel(result.port, result.service);
           counts.set(service, (counts.get(service) ?? 0) + 1);
         }
       }
@@ -114,7 +114,7 @@ export default function AnalyticsPage({ assessments, runs, loading, error, onOpe
           </div>
 
           <div className="border-t border-white/[0.06] pt-5 xl:border-l xl:border-t-0 xl:pl-7 xl:pt-0">
-            <div className="mb-5 flex items-start justify-between gap-2"><div><h2 className="text-[12px] font-semibold text-zinc-200">Open ports by likely service</h2><p className="mt-1 text-[10px] text-zinc-600">Latest scan for each range</p></div><CircleHelp size={14} className="shrink-0 text-zinc-600" /></div>
+            <div className="mb-5 flex items-start justify-between gap-2"><div><h2 className="text-[12px] font-semibold text-zinc-200">Open ports by service</h2><p className="mt-1 text-[10px] text-zinc-600">Confirmed responses and likely port labels</p></div><CircleHelp size={14} className="shrink-0 text-zinc-600" /></div>
             {commonServices.length === 0 ? <p className="py-8 text-[10px] text-zinc-600">No open ports in the latest scans.</p> : <div className="space-y-4">{commonServices.slice(0, 7).map(([service, count]) => {
               const max = commonServices[0][1];
               return <div key={service}>
@@ -122,7 +122,7 @@ export default function AnalyticsPage({ assessments, runs, loading, error, onOpe
                 <div className="h-2 overflow-hidden rounded-full bg-white/[0.05]"><div className="h-full rounded-full bg-gradient-to-r from-red-800 to-red-400" style={{ width: `${(count / max) * 100}%` }} /></div>
               </div>;
             })}</div>}
-            <p className="mt-6 border-t border-white/[0.06] pt-3 text-[9px] leading-relaxed text-zinc-700">Service names are guesses from common port numbers. They don’t confirm the software or version.</p>
+            <p className="mt-6 border-t border-white/[0.06] pt-3 text-[9px] leading-relaxed text-zinc-700">A detected service answered a protocol check. A “Likely” label is based on the port number. Neither confirms software versions.</p>
           </div>
         </section>
 
