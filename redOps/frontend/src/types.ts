@@ -89,3 +89,22 @@ export function targetLabel(target: AssessmentTarget): string {
   if (target.kind === "network") return target.address;
   return target.port ? `${target.address}:${target.port}` : target.address;
 }
+
+// These are common defaults for ports, not proof of the software running there.
+export function likelyServiceForPort(port: number): string {
+  const commonServices: Record<number, string> = {
+    21: "FTP",
+    22: "SSH",
+    25: "SMTP",
+    53: "DNS",
+    80: "HTTP",
+    110: "POP3",
+    143: "IMAP",
+    443: "HTTPS",
+    445: "SMB",
+    3306: "MySQL",
+    5432: "PostgreSQL",
+    8080: "HTTP alternate",
+  };
+  return commonServices[port] ?? "Unknown service";
+}
