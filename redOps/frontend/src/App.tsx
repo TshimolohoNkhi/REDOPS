@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import {
   ArrowUpRight,
+  BarChart3,
   ChevronRight,
   CircleHelp,
   Command,
@@ -13,8 +14,9 @@ import {
   TerminalSquare,
 } from "lucide-react";
 import AssessmentDetails from "./components/AssessmentDetails";
+import AnalyticsPage from "./components/AnalyticsPage";
 import AssessmentForm from "./components/AssessmentForm";
-import type { Assessment, CreateAssessmentRequest } from "./types";
+import type { Assessment, CreateAssessmentRequest, NetworkDiscoveryRun } from "./types";
 import { environmentLabel, targetLabel, triggerLabel } from "./types";
 
 // These sample rows appear only when the interface is opened in a browser.
@@ -59,6 +61,11 @@ export default function App() {
   const [search, setSearch] = useState("");
   const [showForm, setShowForm] = useState(false);
   const [selected, setSelected] = useState<Assessment | null>(null);
+  const [page, setPage] = useState<"overview" | "analytics">("overview");
+  const [networkRuns, setNetworkRuns] = useState<NetworkDiscoveryRun[]>([]);
+  const [analyticsLoading, setAnalyticsLoading] = useState(false);
+  const [analyticsError, setAnalyticsError] = useState("");
+  const [analyticsRefresh, setAnalyticsRefresh] = useState(0);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
 
@@ -71,6 +78,27 @@ export default function App() {
       .catch((cause) => setError(`Could not load assessments: ${String(cause)}`))
       .finally(() => setLoading(false));
   }, []);
+
+  // Load scan history for the analytics page from the assessments saved in PostgreSQL.
+  useEffect(() => {
+    if (!isTauri() || page !== "analytics") return;
+    let cancelled = false;
+    setAnalyticsLoading(true);
+    setAnalyticsError("");
+    Promise.all(assessments.map((assessment) =>
+      invoke<NetworkDiscoveryRun[]>("list_network_discovery_runs", { assessmentId: assessment.id }),
+    ))
+      .then((histories) => {
+        if (!cancelled) setNetworkRuns(histories.flat());
+      })
+      .catch((cause) => {
+        if (!cancelled) setAnalyticsError(String(cause));
+      })
+      .finally(() => {
+        if (!cancelled) setAnalyticsLoading(false);
+      });
+    return () => { cancelled = true; };
+  }, [assessments, page, analyticsRefresh]);
 
   const visibleAssessments = useMemo(() => {
     const term = search.trim().toLowerCase();
@@ -106,8 +134,9 @@ export default function App() {
 
         <div className="px-4 pt-6">
           <p className="mb-2 px-2 text-[9px] font-semibold uppercase tracking-[.18em] text-zinc-700">Workspace</p>
-          <div className="mb-1 flex items-center gap-3 rounded-lg bg-red-500/[0.09] px-3 py-2.5 text-[11px] font-medium text-red-200"><Gauge size={14} /> Overview</div>
-          <div className="flex items-center gap-3 rounded-lg px-3 py-2.5 text-[11px] text-zinc-500"><FolderKanban size={14} /> Assessments <span className="ml-auto text-[9px] text-zinc-700">{assessments.length}</span></div>
+          <button onClick={() => setPage("overview")} className={`mb-1 flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left text-[11px] font-medium ${page === "overview" ? "bg-red-500/[0.09] text-red-200" : "text-zinc-500 hover:bg-white/[0.03] hover:text-zinc-300"}`}><Gauge size={14} /> Overview</button>
+          <button onClick={() => setPage("overview")} className="flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left text-[11px] text-zinc-500 hover:bg-white/[0.03] hover:text-zinc-300"><FolderKanban size={14} /> Assessments <span className="ml-auto text-[9px] text-zinc-700">{assessments.length}</span></button>
+          <button onClick={() => setPage("analytics")} className={`mt-1 flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left text-[11px] font-medium ${page === "analytics" ? "bg-red-500/[0.09] text-red-200" : "text-zinc-500 hover:bg-white/[0.03] hover:text-zinc-300"}`}><BarChart3 size={14} /> Analytics</button>
         </div>
 
         <div className="mx-5 my-5 border-t border-white/[0.06]" />
@@ -131,7 +160,7 @@ export default function App() {
 
       <div className="md:pl-[238px]">
         <header className="sticky top-0 z-20 flex h-[76px] items-center justify-between border-b border-white/[0.06] bg-[#09090a]/90 px-5 backdrop-blur-xl sm:px-8">
-          <div className="flex items-center gap-2 text-[10px] text-zinc-600"><span>redOps</span><ChevronRight size={12} /><span className="text-zinc-300">Overview</span></div>
+          <div className="flex items-center gap-2 text-[10px] text-zinc-600"><span>redOps</span><ChevronRight size={12} /><span className="text-zinc-300">{page === "analytics" ? "Analytics" : "Overview"}</span></div>
           <div className="flex items-center gap-3">
             <div className={`hidden items-center gap-2 rounded-full border px-2.5 py-1.5 sm:flex ${isTauri() ? "border-emerald-500/15 bg-emerald-500/[0.04]" : "border-amber-500/15 bg-amber-500/[0.04]"}`}>
               <span className={`h-1.5 w-1.5 rounded-full ${isTauri() ? "bg-emerald-400" : "bg-amber-400"}`} />
@@ -142,6 +171,13 @@ export default function App() {
         </header>
 
         <main className="mx-auto max-w-[1360px] px-5 pb-12 pt-8 sm:px-8 sm:pt-10">
+          {page === "analytics" ? <AnalyticsPage
+            assessments={assessments}
+            runs={networkRuns}
+            loading={analyticsLoading}
+            error={analyticsError}
+            onOpenAssessment={setSelected}
+          /> : <>
           <section className="mb-8 flex flex-col justify-between gap-5 lg:flex-row lg:items-end">
             <div>
               <p className="mb-3 flex items-center gap-2 text-[9px] font-semibold uppercase tracking-[.2em] text-red-400"><span className="h-px w-6 bg-red-500" /> Assessment management <span className="text-zinc-700">/ 01</span></p>
@@ -160,7 +196,7 @@ export default function App() {
               </div>
             </div>
             <div className="flex flex-col justify-between rounded-2xl border border-white/[0.07] bg-[#0e0e10] p-5 sm:p-6">
-              <div><p className="text-[9px] font-semibold uppercase tracking-[.18em] text-zinc-600">What works now</p><p className="mt-3 text-[13px] font-medium text-zinc-200">Save an assessment and check one port.</p><p className="mt-2 text-[10px] leading-relaxed text-zinc-600">Scan scheduling and full network discovery are still being built.</p></div>
+              <div><p className="text-[9px] font-semibold uppercase tracking-[.18em] text-zinc-600">What works now</p><p className="mt-3 text-[13px] font-medium text-zinc-200">Check a port, a host, or a small network range.</p><p className="mt-2 text-[10px] leading-relaxed text-zinc-600">Saved results can be reviewed in Analytics.</p></div>
               <div className="mt-5 flex items-center justify-between border-t border-white/[0.06] pt-3 text-[9px] text-zinc-600"><span>PostgreSQL storage</span><span className="flex items-center gap-1.5 text-emerald-700"><span className="h-1 w-1 rounded-full bg-emerald-600" /> Connected in desktop</span></div>
             </div>
           </section>
@@ -206,11 +242,12 @@ export default function App() {
           </section>
 
           <footer className="mt-8 flex items-center justify-between border-t border-white/[0.05] pt-4 text-[8px] uppercase tracking-[.12em] text-zinc-700"><span>redOps · Local-first security workspace</span><span className="flex items-center gap-1.5"><ShieldCheck size={11} className="text-emerald-800" /> Manual checks only</span></footer>
+          </>}
         </main>
       </div>
 
       {showForm && <AssessmentForm onClose={() => setShowForm(false)} onCreate={createAssessment} />}
-      {selected && <AssessmentDetails assessment={selected} onClose={() => setSelected(null)} />}
+      {selected && <AssessmentDetails assessment={selected} onClose={() => setSelected(null)} onNetworkScanComplete={() => setAnalyticsRefresh((current) => current + 1)} />}
     </div>
   );
 }

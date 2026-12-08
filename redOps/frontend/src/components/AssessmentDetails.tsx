@@ -4,7 +4,7 @@ import { Activity, Clock3, Play, Radar, ShieldCheck, X } from "lucide-react";
 import type { Assessment, AssessmentEnvironment, AssessmentTarget, HostDiscoveryRun, NetworkDiscoveryRun, ScanRun } from "../types";
 import { environmentLabel, likelyServiceForPort, targetLabel, triggerLabel } from "../types";
 
-type Props = { assessment: Assessment; onClose: () => void };
+type Props = { assessment: Assessment; onClose: () => void; onNetworkScanComplete?: () => void };
 
 const resultStyle: Record<ScanRun["outcome"], string> = {
   open: "text-emerald-300",
@@ -27,7 +27,7 @@ const portOutcomeLabel: Record<HostDiscoveryRun["results"][number]["outcome"], s
   unreachable: "Unreachable",
 };
 
-export default function AssessmentDetails({ assessment, onClose }: Props) {
+export default function AssessmentDetails({ assessment, onClose, onNetworkScanComplete }: Props) {
   const [runs, setRuns] = useState<ScanRun[]>([]);
   const [discoveryRuns, setDiscoveryRuns] = useState<HostDiscoveryRun[]>([]);
   const [networkRuns, setNetworkRuns] = useState<NetworkDiscoveryRun[]>([]);
@@ -127,6 +127,7 @@ export default function AssessmentDetails({ assessment, onClose }: Props) {
         },
       });
       setNetworkRuns((current) => [run, ...current]);
+      onNetworkScanComplete?.();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
     } finally {
@@ -236,7 +237,7 @@ export default function AssessmentDetails({ assessment, onClose }: Props) {
             <div className="mb-3 flex items-center justify-between"><h3 className="text-[11px] font-semibold uppercase tracking-[.16em] text-zinc-400">Check history</h3><span className="text-[10px] text-zinc-600">{runs.length} saved</span></div>
             {loading ? <p className="py-5 text-center text-[11px] text-zinc-600">Loading saved checks…</p> : runs.length === 0 ? <div className="rounded-xl border border-dashed border-white/10 px-4 py-7 text-center"><Clock3 size={17} className="mx-auto mb-2 text-zinc-700" /><p className="text-xs text-zinc-500">No checks yet</p><p className="mt-1 text-[10px] text-zinc-700">Run an endpoint check to start this history.</p></div> : (
               <div className="divide-y divide-white/[0.06] rounded-xl border border-white/[0.07] bg-black/15">
-                {runs.map((run) => <article key={run.id} className="flex items-center justify-between gap-3 px-4 py-3"><div><p className={`text-[11px] font-medium ${resultStyle[run.outcome]}`}>{resultLabel[run.outcome]}</p><p className="mt-1 text-[9px] text-zinc-600">{environmentLabel[run.environment]} · {run.target}:{run.port} · {new Date(run.createdAt * 1000).toLocaleString()}</p></div><span className="shrink-0 text-[9px] text-zinc-700">{run.durationMs} ms</span></article>)}
+                {runs.map((run) => <article key={run.id} className="flex items-center justify-between gap-3 px-4 py-3"><div><p className={`text-[11px] font-medium ${resultStyle[run.outcome]}`}>{resultLabel[run.outcome]}</p><p className="mt-1 text-[9px] text-zinc-600">{environmentLabel[run.environment]} · {run.target}:{run.port}{run.outcome === "open" ? ` · likely ${likelyServiceForPort(run.port)}` : ""} · {new Date(run.createdAt * 1000).toLocaleString()}</p></div><span className="shrink-0 text-[9px] text-zinc-700">{run.durationMs} ms</span></article>)}
               </div>
             )}
           </section>

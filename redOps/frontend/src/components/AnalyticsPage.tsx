@@ -1,4 +1,5 @@
 import { useMemo } from "react";
+import type { ReactNode } from "react";
 import { Activity, ArrowUpRight, BarChart3, CircleHelp, Network, Radio, Waypoints } from "lucide-react";
 import type { Assessment, NetworkDiscoveryRun } from "../types";
 import { environmentLabel, likelyServiceForPort } from "../types";
@@ -22,7 +23,7 @@ export default function AnalyticsPage({ assessments, runs, loading, error, onOpe
     const newestFirst = [...runs].sort((a, b) => b.createdAt - a.createdAt);
     const seen = new Set<string>();
     return newestFirst.filter((run) => {
-      const key = `${run.assessmentId}:${run.range}`;
+      const key = `${run.assessmentId}:${run.environment}:${run.range}`;
       if (seen.has(key)) return false;
       seen.add(key);
       return true;
@@ -119,7 +120,7 @@ export default function AnalyticsPage({ assessments, runs, loading, error, onOpe
             const assessment = assessments.find((item) => item.id === run.assessmentId);
             const devices = run.hosts.filter((host) => host.responded);
             const openPorts = devices.reduce((sum, host) => sum + host.results.filter((result) => result.outcome === "open").length, 0);
-            return <button key={`${run.assessmentId}:${run.range}`} onClick={() => assessment && onOpenAssessment(assessment)} className="grid w-full gap-3 px-5 py-4 text-left transition hover:bg-white/[0.025] sm:grid-cols-[minmax(180px,1fr)_minmax(150px,1fr)_120px_110px_24px] sm:items-center sm:px-6">
+            return <button key={`${run.assessmentId}:${run.environment}:${run.range}`} onClick={() => assessment && onOpenAssessment(assessment)} className="grid w-full gap-3 px-5 py-4 text-left transition hover:bg-white/[0.025] sm:grid-cols-[minmax(180px,1fr)_minmax(150px,1fr)_120px_110px_24px] sm:items-center sm:px-6">
               <span className="min-w-0"><span className="block truncate font-mono text-[10px] text-zinc-300">{run.range}</span><span className="mt-1 block truncate text-[9px] text-zinc-600">{assessmentNames.get(run.assessmentId) ?? "Assessment"} · {environmentLabel[run.environment]}</span></span>
               <span className="text-[9px] text-zinc-500">{new Date(run.createdAt * 1000).toLocaleString()}</span>
               <span className="text-[9px] text-zinc-500">{devices.length} devices replied</span>
@@ -133,6 +134,6 @@ export default function AnalyticsPage({ assessments, runs, loading, error, onOpe
   );
 }
 
-function Metric({ icon, label, value, note }: { icon: React.ReactNode; label: string; value: number; note: string }) {
+function Metric({ icon, label, value, note }: { icon: ReactNode; label: string; value: number; note: string }) {
   return <article className="rounded-xl border border-white/[0.075] bg-[#0d0d0f] p-4"><div className="flex items-center justify-between text-zinc-500"><span className="text-[9px] font-semibold uppercase tracking-[.14em]">{label}</span>{icon}</div><p className="mt-4 text-[26px] font-semibold tracking-tight text-white">{value}</p><p className="mt-1 text-[9px] text-zinc-600">{note}</p></article>;
 }
