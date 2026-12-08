@@ -1,7 +1,7 @@
 use serde_json::Value;
 use sqlx::{PgPool, postgres::PgPoolOptions};
 
-use crate::{core::Assessment, execution::ScanRun};
+use crate::{core::Assessment, discovery::HostDiscoveryRun, execution::ScanRun};
 
 /// Holds the shared connection pool for the PostgreSQL database.
 #[derive(Clone)]
@@ -41,6 +41,18 @@ impl Storage {
         .execute(&pool)
         .await
         .map_err(|error| format!("Could not create scan runs table: {error}"))?;
+
+        sqlx::query(
+            "CREATE TABLE IF NOT EXISTS discovery_runs (
+                id TEXT PRIMARY KEY,
+                assessment_id TEXT NOT NULL REFERENCES assessments(id) ON DELETE CASCADE,
+                payload JSONB NOT NULL,
+                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+            )",
+        )
+        .execute(&pool)
+        .await
+        .map_err(|error| format!("Could not create discovery runs table: {error}"))?;
 
         Ok(Self { pool })
     }
@@ -105,6 +117,37 @@ impl Storage {
     pub async fn list_scan_runs(&self, assessment_id: &str) -> Result<Vec<ScanRun>, String> {
         let rows = sqlx::query_scalar::<_, Value>(
             "SELECT payload FROM scan_runs WHERE assessment_id = $1 ORDER BY created_at DESC",
+        )
+        .bind(assessment_id)
+        .fetch_all(&self.pool)
+        .await
+        .map_err(|error| error.to_string())?;
+
+        rows.into_iter()
+            .map(|payload| serde_json::from_value(payload).map_err(|error| error.to_string()))
+            .collect()
+    }
+
+    /// Saves all port results from one bounded host-discovery run.
+    pub async fn save_discovery_run(&self, run: &HostDiscoveryRun) -> Result<(), String> {
+        let payload = serde_json::to_value(run).map_err(|error| error.to_string())?;
+        sqlx::query("INSERT INTO discovery_runs (id, assessment_id, payload) VALUES ($1, $2, $3)")
+            .bind(&run.id)
+            .bind(&run.assessment_id)
+            .bind(payload)
+            .execute(&self.pool)
+            .await
+            .map_err(|error| error.to_string())?;
+        Ok(())
+    }
+
+    /// Loads past host-discovery runs, with the newest run first.
+    pub async fn list_discovery_runs(
+        &self,
+        assessment_id: &str,
+    ) -> Result<Vec<HostDiscoveryRun>, String> {
+        let rows = sqlx::query_scalar::<_, Value>(
+            "SELECT payload FROM discovery_runs WHERE assessment_id = $1 ORDER BY created_at DESC",
         )
         .bind(assessment_id)
         .fetch_all(&self.pool)

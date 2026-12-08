@@ -123,7 +123,7 @@ export default function App() {
         <div className="mt-auto p-4">
           <div className="rounded-xl border border-white/[0.07] bg-[#111113] p-3.5">
             <div className="mb-2 flex items-center gap-2 text-[10px] font-medium text-zinc-300"><TerminalSquare size={13} className="text-red-400" /> Current check</div>
-            <p className="text-[9px] leading-relaxed text-zinc-600">One connection to one saved host and port. No exploit traffic.</p>
+            <p className="text-[9px] leading-relaxed text-zinc-600">Check one saved port or discover 12 common ports on one saved host. No exploit traffic.</p>
           </div>
           <button className="mt-3 flex items-center gap-2 px-2 text-[10px] text-zinc-700 hover:text-zinc-400"><CircleHelp size={13} /> Help</button>
         </div>

@@ -3,6 +3,7 @@ use tauri::State;
 use crate::{
     app::AppState,
     core::{self, Assessment, CreateAssessmentRequest},
+    discovery::{self, DiscoverHostRequest, HostDiscoveryRun},
     execution::{self, RunScanRequest, ScanRun},
 };
 
@@ -47,5 +48,31 @@ pub async fn run_target_check(
 
     let run = execution::run_target_check(&assessment, &request).await?;
     state.storage.save_scan_run(&run).await?;
+    Ok(run)
+}
+
+#[tauri::command]
+// This loads old host-discovery results for the assessment.
+pub async fn list_discovery_runs(
+    assessment_id: String,
+    state: State<'_, AppState>,
+) -> Result<Vec<HostDiscoveryRun>, String> {
+    state.storage.list_discovery_runs(&assessment_id).await
+}
+
+#[tauri::command]
+// This discovers a fixed set of ports on one host already saved in the assessment.
+pub async fn discover_host_ports(
+    request: DiscoverHostRequest,
+    state: State<'_, AppState>,
+) -> Result<HostDiscoveryRun, String> {
+    let assessment = state
+        .storage
+        .get_assessment(&request.assessment_id)
+        .await?
+        .ok_or_else(|| "Assessment not found".to_string())?;
+
+    let run = discovery::discover_host(&assessment, &request).await?;
+    state.storage.save_discovery_run(&run).await?;
     Ok(run)
 }

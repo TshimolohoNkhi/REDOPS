@@ -20,6 +20,8 @@ pub fn run() {
             app::commands::create_assessment,
             app::commands::list_scan_runs,
             app::commands::run_target_check,
+            app::commands::list_discovery_runs,
+            app::commands::discover_host_ports,
         ])
         .setup(|app| {
             use tauri::Manager;

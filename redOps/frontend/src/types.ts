@@ -41,6 +41,21 @@ export type ScanRun = {
   createdAt: number;
 };
 
+export type DiscoveredPort = {
+  port: number;
+  outcome: "open" | "closed" | "timedOut" | "unreachable";
+  durationMs: number;
+};
+
+export type HostDiscoveryRun = {
+  id: string;
+  assessmentId: string;
+  environment: EnvironmentKind;
+  target: string;
+  results: DiscoveredPort[];
+  createdAt: number;
+};
+
 export const environmentLabel: Record<EnvironmentKind, string> = {
   development: "Development",
   staging: "Staging",
