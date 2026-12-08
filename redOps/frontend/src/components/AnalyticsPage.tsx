@@ -68,7 +68,7 @@ export default function AnalyticsPage({ assessments, runs, loading, error, onOpe
       <section className="mb-8">
         <p className="mb-3 flex items-center gap-2 text-[9px] font-semibold uppercase tracking-[.2em] text-red-400"><span className="h-px w-6 bg-red-500" /> Workspace / Analytics</p>
         <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
-          <div><h1 className="text-[30px] font-semibold leading-tight tracking-[-.04em] text-white sm:text-[40px]">What did the scans find?</h1><p className="mt-3 max-w-[620px] text-[12px] leading-relaxed text-zinc-500">A summary of the latest saved network scan for each range, plus how scan results change over time.</p></div>
+          <div><h1 className="text-[25px] font-semibold leading-tight tracking-[-.035em] text-white sm:text-[32px]">What did the scans find?</h1><p className="mt-3 max-w-[620px] text-[11px] leading-relaxed text-zinc-500">A summary of the latest saved network scan for each range, plus how scan results change over time.</p></div>
           <div className="flex items-center gap-2 rounded-lg border border-white/[0.07] bg-[#0e0e10] px-3 py-2 text-[9px] text-zinc-500"><Activity size={12} className="text-red-400" /> Based on saved scan history</div>
         </div>
       </section>
@@ -135,5 +135,5 @@ export default function AnalyticsPage({ assessments, runs, loading, error, onOpe
 }
 
 function Metric({ icon, label, value, note }: { icon: ReactNode; label: string; value: number; note: string }) {
-  return <article className="rounded-xl border border-white/[0.075] bg-[#0d0d0f] p-4"><div className="flex items-center justify-between text-zinc-500"><span className="text-[9px] font-semibold uppercase tracking-[.14em]">{label}</span>{icon}</div><p className="mt-4 text-[26px] font-semibold tracking-tight text-white">{value}</p><p className="mt-1 text-[9px] text-zinc-600">{note}</p></article>;
+  return <article className="rounded-xl border border-white/[0.075] bg-[#0d0d0f] p-4"><div className="flex items-center justify-between text-zinc-500"><span className="text-[9px] font-semibold uppercase tracking-[.14em]">{label}</span>{icon}</div><p className="mt-4 text-[23px] font-semibold tracking-tight text-white">{value}</p><p className="mt-1 text-[9px] text-zinc-600">{note}</p></article>;
 }

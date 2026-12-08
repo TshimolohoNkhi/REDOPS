@@ -132,27 +132,51 @@ export default function App() {
           <div><p className="text-[15px] font-bold tracking-tight text-white">red<span className="text-red-500">Ops</span></p><p className="mt-0.5 text-[8px] uppercase tracking-[.22em] text-zinc-600">Security workspace</p></div>
         </div>
 
-        <div className="px-4 pt-6">
-          <p className="mb-2 px-2 text-[9px] font-semibold uppercase tracking-[.18em] text-zinc-700">Workspace</p>
-          <button onClick={() => setPage("overview")} className={`mb-1 flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left text-[11px] font-medium ${page === "overview" ? "bg-red-500/[0.09] text-red-200" : "text-zinc-500 hover:bg-white/[0.03] hover:text-zinc-300"}`}><Gauge size={14} /> Overview</button>
-          <button onClick={() => setPage("overview")} className="flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left text-[11px] text-zinc-500 hover:bg-white/[0.03] hover:text-zinc-300"><FolderKanban size={14} /> Assessments <span className="ml-auto text-[9px] text-zinc-700">{assessments.length}</span></button>
-          <button onClick={() => setPage("analytics")} className={`mt-1 flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left text-[11px] font-medium ${page === "analytics" ? "bg-red-500/[0.09] text-red-200" : "text-zinc-500 hover:bg-white/[0.03] hover:text-zinc-300"}`}><BarChart3 size={14} /> Analytics</button>
+        <div className="px-3 pt-6">
+          <p className="mb-2 px-2 text-[8px] font-semibold uppercase tracking-[.18em] text-zinc-600">Workspace</p>
+          <nav aria-label="Main navigation" className="space-y-1">
+            <button onClick={() => setPage("overview")} aria-current={page === "overview" ? "page" : undefined} className={`group relative flex h-9 w-full items-center gap-2.5 rounded-lg px-2.5 text-left text-[10px] transition ${page === "overview" ? "bg-red-500/[0.09] font-medium text-red-200" : "text-zinc-500 hover:bg-white/[0.035] hover:text-zinc-300"}`}>
+              {page === "overview" && <span className="absolute inset-y-2 left-0 w-0.5 rounded-full bg-red-500" />}
+              <span className={`grid h-6 w-6 place-items-center rounded-md ${page === "overview" ? "bg-red-500/10 text-red-300" : "text-zinc-600 group-hover:text-zinc-300"}`}><Gauge size={13} /></span>
+              <span>Overview</span>
+            </button>
+            <button onClick={() => setPage("overview")} className="group flex h-9 w-full items-center gap-2.5 rounded-lg px-2.5 text-left text-[10px] text-zinc-500 transition hover:bg-white/[0.035] hover:text-zinc-300">
+              <span className="grid h-6 w-6 place-items-center rounded-md text-zinc-600 group-hover:text-zinc-300"><FolderKanban size={13} /></span>
+              <span>Assessments</span><span className="ml-auto rounded-md bg-white/[0.045] px-1.5 py-0.5 text-[8px] tabular-nums text-zinc-600">{assessments.length}</span>
+            </button>
+            <button onClick={() => setPage("analytics")} aria-current={page === "analytics" ? "page" : undefined} className={`group relative flex h-9 w-full items-center gap-2.5 rounded-lg px-2.5 text-left text-[10px] transition ${page === "analytics" ? "bg-red-500/[0.09] font-medium text-red-200" : "text-zinc-500 hover:bg-white/[0.035] hover:text-zinc-300"}`}>
+              {page === "analytics" && <span className="absolute inset-y-2 left-0 w-0.5 rounded-full bg-red-500" />}
+              <span className={`grid h-6 w-6 place-items-center rounded-md ${page === "analytics" ? "bg-red-500/10 text-red-300" : "text-zinc-600 group-hover:text-zinc-300"}`}><BarChart3 size={13} /></span>
+              <span>Analytics</span>
+            </button>
+          </nav>
         </div>
 
         <div className="mx-5 my-5 border-t border-white/[0.06]" />
         <div className="px-4">
-          <p className="mb-3 px-2 text-[9px] font-semibold uppercase tracking-[.18em] text-zinc-700">Build path</p>
-          <div className="space-y-3 px-3">
-            <div className="flex gap-3"><span className="mt-0.5 grid h-5 w-5 shrink-0 place-items-center rounded-full bg-red-500/15 text-[9px] font-semibold text-red-300">1</span><div><p className="text-[10px] text-zinc-300">Set scope</p><p className="mt-0.5 text-[9px] text-zinc-700">In progress</p></div></div>
-            <div className="flex gap-3"><span className="mt-0.5 grid h-5 w-5 shrink-0 place-items-center rounded-full border border-white/10 text-[9px] text-zinc-600">2</span><div><p className="text-[10px] text-zinc-600">Check services</p><p className="mt-0.5 text-[9px] text-zinc-700">Next</p></div></div>
-            <div className="flex gap-3"><span className="mt-0.5 grid h-5 w-5 shrink-0 place-items-center rounded-full border border-white/10 text-[9px] text-zinc-600">3</span><div><p className="text-[10px] text-zinc-600">Review findings</p><p className="mt-0.5 text-[9px] text-zinc-700">Planned</p></div></div>
+          <p className="mb-3 px-2 text-[8px] font-semibold uppercase tracking-[.18em] text-zinc-600">Build path</p>
+          <div className="rounded-xl border border-white/[0.06] bg-white/[0.015] p-3">
+            <div className="flex gap-2.5">
+              <span className="mt-0.5 grid h-4 w-4 shrink-0 place-items-center rounded-full bg-red-500/15 text-[8px] font-semibold text-red-300">1</span>
+              <div><p className="text-[9px] font-medium text-zinc-300">Set scope</p><p className="mt-0.5 text-[8px] text-zinc-600">In progress</p></div>
+            </div>
+            <div className="ml-[7px] h-3 border-l border-white/[0.08]" />
+            <div className="flex gap-2.5">
+              <span className="mt-0.5 grid h-4 w-4 shrink-0 place-items-center rounded-full border border-white/10 text-[8px] text-zinc-600">2</span>
+              <div><p className="text-[9px] text-zinc-500">Check services</p><p className="mt-0.5 text-[8px] text-zinc-700">Next</p></div>
+            </div>
+            <div className="ml-[7px] h-3 border-l border-white/[0.08]" />
+            <div className="flex gap-2.5">
+              <span className="mt-0.5 grid h-4 w-4 shrink-0 place-items-center rounded-full border border-white/10 text-[8px] text-zinc-600">3</span>
+              <div><p className="text-[9px] text-zinc-500">Review findings</p><p className="mt-0.5 text-[8px] text-zinc-700">Planned</p></div>
+            </div>
           </div>
         </div>
 
         <div className="mt-auto p-4">
           <div className="rounded-xl border border-white/[0.07] bg-[#111113] p-3.5">
-            <div className="mb-2 flex items-center gap-2 text-[10px] font-medium text-zinc-300"><TerminalSquare size={13} className="text-red-400" /> Current check</div>
-            <p className="text-[9px] leading-relaxed text-zinc-600">Check one saved port or discover 12 common ports on one saved host. No exploit traffic.</p>
+            <div className="mb-2 flex items-center gap-2 text-[9px] font-medium text-zinc-300"><TerminalSquare size={12} className="text-red-400" /> Current checks</div>
+            <p className="text-[8px] leading-relaxed text-zinc-600">One port, one host, or a small private range.</p>
           </div>
           <button className="mt-3 flex items-center gap-2 px-2 text-[10px] text-zinc-700 hover:text-zinc-400"><CircleHelp size={13} /> Help</button>
         </div>
