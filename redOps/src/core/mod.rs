@@ -1,6 +1,9 @@
 mod assessment;
 
-pub use assessment::{Assessment, AssessmentError, AssessmentStatus, CreateAssessmentRequest};
+pub use assessment::{
+    Assessment, AssessmentEnvironment, AssessmentError, AssessmentStatus, AssessmentTarget,
+    CreateAssessmentRequest, EnvironmentKind, ScanProfile, ScanTrigger, TargetKind,
+};
 
 #[derive(Debug, thiserror::Error)]
 pub enum CoreError {

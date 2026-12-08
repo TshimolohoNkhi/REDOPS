@@ -1,16 +1,64 @@
-use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 
-use crate::safety;
+use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Assessment {
     pub id: String,
     pub name: String,
-    pub objective: String,
-    pub scope: String,
+    pub environments: Vec<AssessmentEnvironment>,
     pub status: AssessmentStatus,
     pub authorization_confirmed: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AssessmentEnvironment {
+    pub kind: EnvironmentKind,
+    pub targets: Vec<AssessmentTarget>,
+    pub trigger: ScanTrigger,
+    pub profile: ScanProfile,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Hash)]
+#[serde(rename_all = "camelCase")]
+pub enum EnvironmentKind {
+    Development,
+    Staging,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AssessmentTarget {
+    pub kind: TargetKind,
+    pub address: String,
+    pub port: Option<u16>,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum TargetKind {
+    LocalService,
+    Host,
+    Network,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ScanTrigger {
+    Manual,
+    OnChange,
+    OnCommit,
+    OnPush,
+    Daily,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ScanProfile {
+    Focused,
+    Full,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -23,8 +71,7 @@ pub enum AssessmentStatus {
 #[serde(rename_all = "camelCase")]
 pub struct CreateAssessmentRequest {
     pub name: String,
-    pub objective: String,
-    pub scope: String,
+    pub environments: Vec<AssessmentEnvironment>,
     pub authorization_confirmed: bool,
 }
 
@@ -32,8 +79,10 @@ pub struct CreateAssessmentRequest {
 pub enum AssessmentError {
     #[error("Assessment name must be between 3 and 120 characters")]
     InvalidName,
-    #[error("Assessment objective must be 1,000 characters or fewer")]
-    ObjectiveTooLong,
+    #[error("Add at least one environment")]
+    MissingEnvironment,
+    #[error("Development or Staging can only appear once in an assessment")]
+    DuplicateEnvironment,
 }
 
 impl Assessment {
@@ -45,15 +94,32 @@ impl Assessment {
         if !(3..=120).contains(&name.chars().count()) {
             return Err(AssessmentError::InvalidName);
         }
-        if request.objective.chars().count() > 1_000 {
-            return Err(AssessmentError::ObjectiveTooLong);
+        if request.environments.is_empty() {
+            return Err(AssessmentError::MissingEnvironment);
         }
+
+        let mut seen_environments = HashSet::new();
+        for environment in &request.environments {
+            if !seen_environments.insert(environment.kind.clone()) {
+                return Err(AssessmentError::DuplicateEnvironment);
+            }
+        }
+
+        let environments = request
+            .environments
+            .into_iter()
+            .map(|mut environment| {
+                for target in &mut environment.targets {
+                    target.address = target.address.trim().to_owned();
+                }
+                environment
+            })
+            .collect();
 
         Ok(Self {
             id,
             name: name.to_owned(),
-            objective: request.objective.trim().to_owned(),
-            scope: safety::normalize_scope(&request.scope),
+            environments,
             status: AssessmentStatus::Draft,
             authorization_confirmed: request.authorization_confirmed,
         })
