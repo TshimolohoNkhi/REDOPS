@@ -76,13 +76,12 @@ impl Storage {
 
     /// Finds one assessment so a scan request can only use its saved targets.
     pub async fn get_assessment(&self, id: &str) -> Result<Option<Assessment>, String> {
-        let payload = sqlx::query_scalar::<_, Value>(
-            "SELECT payload FROM assessments WHERE id = $1",
-        )
-        .bind(id)
-        .fetch_optional(&self.pool)
-        .await
-        .map_err(|error| error.to_string())?;
+        let payload =
+            sqlx::query_scalar::<_, Value>("SELECT payload FROM assessments WHERE id = $1")
+                .bind(id)
+                .fetch_optional(&self.pool)
+                .await
+                .map_err(|error| error.to_string())?;
 
         payload
             .map(|value| serde_json::from_value(value).map_err(|error| error.to_string()))
@@ -92,15 +91,13 @@ impl Storage {
     /// Saves a check result so it can be reviewed later.
     pub async fn save_scan_run(&self, run: &ScanRun) -> Result<(), String> {
         let payload = serde_json::to_value(run).map_err(|error| error.to_string())?;
-        sqlx::query(
-            "INSERT INTO scan_runs (id, assessment_id, payload) VALUES ($1, $2, $3)",
-        )
-        .bind(&run.id)
-        .bind(&run.assessment_id)
-        .bind(payload)
-        .execute(&self.pool)
-        .await
-        .map_err(|error| error.to_string())?;
+        sqlx::query("INSERT INTO scan_runs (id, assessment_id, payload) VALUES ($1, $2, $3)")
+            .bind(&run.id)
+            .bind(&run.assessment_id)
+            .bind(payload)
+            .execute(&self.pool)
+            .await
+            .map_err(|error| error.to_string())?;
         Ok(())
     }
 

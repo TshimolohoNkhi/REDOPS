@@ -1,7 +1,7 @@
 //! Controlled test planning and execution live here.
 //! The first check only tries one approved host and port; it sends no exploit traffic.
 
-use std::{time::{Duration, Instant, SystemTime, UNIX_EPOCH}};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 use tokio::{net::TcpStream, time::timeout};
@@ -48,23 +48,38 @@ pub async fn run_target_check(
         return Err("Confirm authorization before running a check".to_string());
     }
 
-    let environment = assessment.environments.iter()
+    let environment = assessment
+        .environments
+        .iter()
         .find(|item| item.kind == request.environment)
         .ok_or_else(|| "That environment is not part of this assessment".to_string())?;
-    let target = environment.targets.get(request.target_index)
+    let target = environment
+        .targets
+        .get(request.target_index)
         .ok_or_else(|| "That target is not part of this assessment".to_string())?;
 
     if matches!(target.kind, TargetKind::Network) {
-        return Err("Network range scans are not available yet. Choose one host and port for this check.".to_string());
+        return Err(
+            "Network range scans are not available yet. Choose one host and port for this check."
+                .to_string(),
+        );
     }
-    let port = target.port.ok_or_else(|| "Choose a port before checking this target".to_string())?;
+    let port = target
+        .port
+        .ok_or_else(|| "Choose a port before checking this target".to_string())?;
 
     // Stop waiting after three seconds so one unavailable service cannot hang the app.
     let started = Instant::now();
-    let result = timeout(Duration::from_secs(3), TcpStream::connect((target.address.as_str(), port))).await;
+    let result = timeout(
+        Duration::from_secs(3),
+        TcpStream::connect((target.address.as_str(), port)),
+    )
+    .await;
     let outcome = match result {
         Ok(Ok(_stream)) => ScanOutcome::Open,
-        Ok(Err(error)) if error.kind() == std::io::ErrorKind::ConnectionRefused => ScanOutcome::Closed,
+        Ok(Err(error)) if error.kind() == std::io::ErrorKind::ConnectionRefused => {
+            ScanOutcome::Closed
+        }
         Ok(Err(_)) => ScanOutcome::Unreachable,
         Err(_) => ScanOutcome::TimedOut,
     };
@@ -77,6 +92,9 @@ pub async fn run_target_check(
         port,
         outcome,
         duration_ms: started.elapsed().as_millis(),
-        created_at: SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs() as i64,
+        created_at: SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs() as i64,
     })
 }

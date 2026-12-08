@@ -8,11 +8,13 @@ Prerequisites: Rust, Node.js with npm, PostgreSQL, and the platform dependencies
 
 ```sh
 cd redOps
+cp .env.example .env
+# Edit .env and set DATABASE_URL to your PostgreSQL database.
 npm install
 npm run tauri dev
 ```
 
-Before starting the app, copy `.env.example` to `.env` and set `DATABASE_URL` to a PostgreSQL database you can use. The app creates its assessment and scan-history tables when it connects.
+The PostgreSQL database must already exist. The app creates its assessment and scan-history tables when it connects.
 
 Build a distributable app with `npm run tauri build`.
 

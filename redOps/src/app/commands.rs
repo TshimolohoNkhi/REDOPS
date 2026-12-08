@@ -26,7 +26,10 @@ pub async fn create_assessment(
 
 #[tauri::command]
 // This loads the saved endpoint-check history for one assessment.
-pub async fn list_scan_runs(assessment_id: String, state: State<'_, AppState>) -> Result<Vec<ScanRun>, String> {
+pub async fn list_scan_runs(
+    assessment_id: String,
+    state: State<'_, AppState>,
+) -> Result<Vec<ScanRun>, String> {
     state.storage.list_scan_runs(&assessment_id).await
 }
 
