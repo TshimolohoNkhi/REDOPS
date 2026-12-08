@@ -102,6 +102,7 @@ export function likelyServiceForPort(port: number): string {
   const commonServices: Record<number, string> = {
     21: "FTP",
     22: "SSH",
+    23: "Telnet",
     25: "SMTP",
     53: "DNS",
     80: "HTTP",
@@ -119,4 +120,15 @@ export function likelyServiceForPort(port: number): string {
 // Show the server's reply when we got one; otherwise make clear this is a guess.
 export function serviceLabel(port: number, service: ServiceIdentification | null): string {
   return service?.name ?? `Likely ${likelyServiceForPort(port)}`;
+}
+
+// Mark common plain-text services as something the operator should review.
+export function potentialPlaintextService(
+  port: number,
+  service: ServiceIdentification | null,
+): string | null {
+  const name = service?.name ?? likelyServiceForPort(port);
+  return ["FTP", "Telnet", "HTTP"].includes(name)
+    ? service?.name ?? `Likely ${name}`
+    : null;
 }

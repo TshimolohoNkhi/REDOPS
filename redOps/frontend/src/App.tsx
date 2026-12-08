@@ -185,7 +185,7 @@ export default function App() {
         <div className="mt-auto p-4">
           <div className="rounded-xl border border-white/[0.07] bg-[#111113] p-3.5">
             <div className="mb-2 flex items-center gap-2 text-[9px] font-medium text-zinc-300"><TerminalSquare size={12} className="text-red-400" /> Current checks</div>
-            <p className="text-[8px] leading-relaxed text-zinc-600">One port, one host, or a small private range.</p>
+            <p className="text-[8px] leading-relaxed text-zinc-600">One port, one host, or a small private range; flags possible plaintext services.</p>
           </div>
           <button className="mt-3 flex items-center gap-2 px-2 text-[10px] text-zinc-700 hover:text-zinc-400"><CircleHelp size={13} /> Help</button>
         </div>

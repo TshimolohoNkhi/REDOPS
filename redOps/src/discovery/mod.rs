@@ -10,8 +10,8 @@ use crate::core::{Assessment, EnvironmentKind, TargetKind};
 
 // This first version only tries these common TCP ports. It never chooses ports
 // from a network range or invents additional targets.
-const COMMON_TCP_PORTS: [u16; 12] = [21, 22, 25, 53, 80, 110, 143, 443, 445, 3306, 5432, 8080];
-const DEVICE_CHECK_PORTS: [u16; 3] = [22, 80, 443];
+const COMMON_TCP_PORTS: [u16; 13] = [21, 22, 23, 25, 53, 80, 110, 143, 443, 445, 3306, 5432, 8080];
+const DEVICE_CHECK_PORTS: [u16; 4] = [22, 23, 80, 443];
 const PORTS_AT_ONCE: usize = 4;
 const CONNECTION_TIMEOUT: Duration = Duration::from_millis(1200);
 const RANGE_CHECKS_AT_ONCE: usize = 32;
@@ -238,7 +238,7 @@ pub async fn discover_network(
         .collect();
     let mut host_results = vec![Vec::new(); addresses.len()];
 
-    // First look for a response on three common ports across the selected range.
+    // First look for a response on four common ports across the selected range.
     let mut probes = Vec::with_capacity(addresses.len() * DEVICE_CHECK_PORTS.len());
     for (index, address) in addresses.iter().enumerate() {
         for port in DEVICE_CHECK_PORTS {
@@ -378,6 +378,7 @@ pub async fn identify_service(
 ) -> Option<ServiceIdentification> {
     match port {
         21 | 22 | 25 | 110 | 143 => identify_greeting_service(host, port, timeout_length).await,
+        23 => identify_telnet(host, timeout_length).await,
         53 => identify_dns(host, timeout_length).await,
         80 | 8080 => identify_http(host, port, timeout_length).await,
         3306 => identify_mysql(host, timeout_length).await,
@@ -385,6 +386,19 @@ pub async fn identify_service(
         // TLS and SMB need their own handshakes; keep their usual port label as a guess for now.
         _ => None,
     }
+}
+
+async fn identify_telnet(host: &str, timeout_length: Duration) -> Option<ServiceIdentification> {
+    let stream = connect_with_timeout(host, 23, timeout_length).await?;
+    let bytes = read_once(&stream, 128, timeout_length).await?;
+    // Telnet servers often begin by negotiating options with these control bytes.
+    let has_telnet_negotiation = bytes
+        .windows(2)
+        .any(|pair| pair[0] == 255 && (251..=254).contains(&pair[1]));
+    has_telnet_negotiation.then(|| ServiceIdentification {
+        name: "Telnet".to_string(),
+        evidence: "Server started Telnet option negotiation".to_string(),
+    })
 }
 
 async fn identify_greeting_service(

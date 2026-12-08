@@ -1,7 +1,7 @@
 import { useMemo } from "react";
 import { Activity, ArrowUpRight, BarChart3, CircleHelp } from "lucide-react";
 import type { Assessment, NetworkDiscoveryRun } from "../types";
-import { environmentLabel, serviceLabel } from "../types";
+import { environmentLabel, potentialPlaintextService, serviceLabel } from "../types";
 
 type Props = {
   assessments: Assessment[];
@@ -41,7 +41,16 @@ export default function AnalyticsPage({ assessments, runs, loading, error, onOpe
       ),
       0,
     );
-    return { devices, openPorts };
+    const plaintextServices = latestByRange.reduce(
+      (sum, run) => sum + run.hosts.reduce(
+        (hostSum, host) => hostSum + host.results.filter(
+          (result) => result.outcome === "open" && potentialPlaintextService(result.port, result.service) !== null,
+        ).length,
+        0,
+      ),
+      0,
+    );
+    return { devices, openPorts, plaintextServices };
   }, [latestByRange]);
 
   const commonServices = useMemo(() => {
@@ -87,11 +96,12 @@ export default function AnalyticsPage({ assessments, runs, loading, error, onOpe
           <p className="mx-auto mt-2 max-w-[410px] text-[11px] leading-relaxed text-zinc-600">Run a network range scan from an assessment. Analytics will show which devices replied, which checked ports were open, and how later scans compare.</p>
         </div>
       ) : <>
-        <section aria-label="Latest scan totals" className="mb-8 grid grid-cols-2 border-y border-white/[0.08] py-4 sm:grid-cols-4">
+        <section aria-label="Latest scan totals" className="mb-8 grid grid-cols-2 border-y border-white/[0.08] py-4 sm:grid-cols-5">
           <Summary label="Assessments" value={assessments.length} note="Saved workspaces" />
           <Summary label="Ranges scanned" value={latestByRange.length} note="Latest result per range" />
           <Summary label="Devices replied" value={totals.devices} note="Across latest scans" />
           <Summary label="Open ports" value={totals.openPorts} note="Across latest scans" />
+          <Summary label="Plaintext to review" value={totals.plaintextServices} note="Possible clear-text services" />
         </section>
 
         <section className="grid gap-9 border-b border-white/[0.08] pb-8 xl:grid-cols-[minmax(0,1.55fr)_minmax(280px,.75fr)]">

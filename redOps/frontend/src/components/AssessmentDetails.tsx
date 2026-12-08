@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { Activity, Clock3, Play, Radar, ShieldCheck, X } from "lucide-react";
 import type { Assessment, AssessmentEnvironment, AssessmentTarget, HostDiscoveryRun, NetworkDiscoveryRun, ScanRun } from "../types";
-import { environmentLabel, serviceLabel, targetLabel, triggerLabel } from "../types";
+import { environmentLabel, potentialPlaintextService, serviceLabel, targetLabel, triggerLabel } from "../types";
 
 type Props = { assessment: Assessment; onClose: () => void; onNetworkScanComplete?: () => void };
 
@@ -156,7 +156,7 @@ export default function AssessmentDetails({ assessment, onClose, onNetworkScanCo
         <div className="space-y-6 px-6 py-5">
           <div className="rounded-xl border border-amber-500/15 bg-amber-500/[0.035] p-4">
             <p className="flex items-center gap-2 text-xs font-medium text-amber-200"><Activity size={14} /> Small discovery checks</p>
-            <p className="mt-1.5 text-[11px] leading-relaxed text-zinc-500">An open port gets a short, read-only service check where supported. RedOps shows the server's reply when it can confirm a service, or a likely service based on the port number when it cannot.</p>
+            <p className="mt-1.5 text-[11px] leading-relaxed text-zinc-500">An open port gets a short, read-only service check where supported. RedOps flags possible FTP, Telnet, and HTTP services for review; it never sends login details.</p>
           </div>
 
           <section>
@@ -201,9 +201,14 @@ export default function AssessmentDetails({ assessment, onClose, onNetworkScanCo
               <div className="space-y-3">
                 {discoveryRuns.map((run) => {
                   const openPorts = run.results.filter((result) => result.outcome === "open");
+                  const plaintextPorts = openPorts.flatMap((result) => {
+                    const name = potentialPlaintextService(result.port, result.service);
+                    return name ? [`${result.port} ${name}`] : [];
+                  });
                   return <article key={run.id} className="rounded-xl border border-white/[0.07] bg-black/15 p-4">
                     <div className="flex flex-wrap items-start justify-between gap-2"><div><p className="font-mono text-[11px] text-zinc-300">{run.target}</p><p className="mt-1 text-[9px] text-zinc-600">{environmentLabel[run.environment]} · {new Date(run.createdAt * 1000).toLocaleString()}</p></div><span className="rounded-full border border-white/10 px-2 py-1 text-[9px] text-zinc-500">{openPorts.length} open / {run.results.length} checked</span></div>
                     <p className="mt-3 text-[10px] text-zinc-500">{openPorts.length ? `Open ports: ${openPorts.map((result) => `${result.port} ${serviceLabel(result.port, result.service)}`).join(", ")}` : "No open ports found in the checked list."}</p>
+                    {plaintextPorts.length > 0 && <p className="mt-2 text-[10px] leading-relaxed text-amber-300">Review possible unencrypted services: {plaintextPorts.join(", ")}. They may send information without encryption; redOps did not send credentials.</p>}
                     <details className="mt-2"><summary className="cursor-pointer text-[9px] text-zinc-600 hover:text-zinc-400">Show all port results</summary><div className="mt-2 grid grid-cols-2 gap-1.5 sm:grid-cols-3">{run.results.map((result) => <span key={result.port} title={result.service?.evidence} className="rounded-md bg-white/[0.025] px-2 py-1.5 text-[9px] text-zinc-500">TCP {result.port} · {serviceLabel(result.port, result.service)} · <span className={result.outcome === "open" ? "text-emerald-300" : ""}>{portOutcomeLabel[result.outcome]}</span></span>)}</div></details>
                   </article>;
                 })}
@@ -222,7 +227,11 @@ export default function AssessmentDetails({ assessment, onClose, onNetworkScanCo
                     <div className="flex flex-wrap items-start justify-between gap-2"><div><p className="font-mono text-[11px] text-zinc-300">{run.range}</p><p className="mt-1 text-[9px] text-zinc-600">{environmentLabel[run.environment]} · {new Date(run.createdAt * 1000).toLocaleString()}</p></div><span className="rounded-full border border-white/10 px-2 py-1 text-[9px] text-zinc-500">{respondingHosts.length} responded / {run.addressesChecked} checked</span></div>
                     {respondingHosts.length === 0 ? <p className="mt-3 text-[10px] text-zinc-500">No devices replied to these port checks. Some devices may block them.</p> : <div className="mt-3 space-y-2">{respondingHosts.map((host) => {
                       const openPorts = host.results.filter((result) => result.outcome === "open");
-                      return <details key={host.address} className="rounded-lg border border-white/[0.06] bg-white/[0.02] px-3 py-2"><summary className="cursor-pointer text-[10px] text-zinc-300"><code>{host.address}</code><span className="ml-2 text-zinc-600">{openPorts.length ? `Open ports: ${openPorts.map((result) => `${result.port} ${serviceLabel(result.port, result.service)}`).join(", ")}` : "Responded; no checked ports were open"}</span></summary><div className="mt-2 grid grid-cols-2 gap-1.5 sm:grid-cols-3">{host.results.map((result) => <span key={result.port} title={result.service?.evidence} className="rounded-md bg-black/30 px-2 py-1.5 text-[9px] text-zinc-500">TCP {result.port} · {serviceLabel(result.port, result.service)} · <span className={result.outcome === "open" ? "text-emerald-300" : ""}>{portOutcomeLabel[result.outcome]}</span></span>)}</div></details>;
+                      const plaintextPorts = openPorts.flatMap((result) => {
+                        const name = potentialPlaintextService(result.port, result.service);
+                        return name ? [`${result.port} ${name}`] : [];
+                      });
+                      return <details key={host.address} className="rounded-lg border border-white/[0.06] bg-white/[0.02] px-3 py-2"><summary className="cursor-pointer text-[10px] text-zinc-300"><code>{host.address}</code><span className="ml-2 text-zinc-600">{openPorts.length ? `Open ports: ${openPorts.map((result) => `${result.port} ${serviceLabel(result.port, result.service)}`).join(", ")}` : "Responded; no checked ports were open"}</span></summary>{plaintextPorts.length > 0 && <p className="mt-2 text-[9px] leading-relaxed text-amber-300">Review possible unencrypted services: {plaintextPorts.join(", ")}. This scan did not send credentials.</p>}<div className="mt-2 grid grid-cols-2 gap-1.5 sm:grid-cols-3">{host.results.map((result) => <span key={result.port} title={result.service?.evidence} className="rounded-md bg-black/30 px-2 py-1.5 text-[9px] text-zinc-500">TCP {result.port} · {serviceLabel(result.port, result.service)} · <span className={result.outcome === "open" ? "text-emerald-300" : ""}>{portOutcomeLabel[result.outcome]}</span></span>)}</div></details>;
                     })}</div>}
                     {silentHosts.length > 0 && <details className="mt-3"><summary className="cursor-pointer text-[9px] text-zinc-600 hover:text-zinc-400">{silentHosts.length} address{silentHosts.length === 1 ? "" : "es"} gave no response</summary><p className="mt-1 text-[9px] text-zinc-700">This does not prove they are offline; a device may block connection attempts.</p></details>}
                   </article>;
@@ -253,7 +262,7 @@ export default function AssessmentDetails({ assessment, onClose, onNetworkScanCo
             <p className="text-[10px] font-semibold uppercase tracking-[.18em] text-amber-300">Review network scan</p>
             <h3 id="range-confirm-title" className="mt-2 text-lg font-semibold text-white">Check this private range?</h3>
             <p className="mt-2 text-xs leading-relaxed text-zinc-400">Range: <code className="text-zinc-200">{target?.address}</code></p>
-            <p className="mt-2 text-xs leading-relaxed text-zinc-500">RedOps first tries 3 TCP ports on up to {addressCount ?? "an unsupported number of"} addresses. It then checks the remaining ports only on devices that reply. Only private IPv4 ranges from /24 to /30 are supported. Devices that block these first checks may not be found.</p>
+            <p className="mt-2 text-xs leading-relaxed text-zinc-500">RedOps first tries 4 TCP ports on up to {addressCount ?? "an unsupported number of"} addresses. It then checks the remaining ports only on devices that reply. Only private IPv4 ranges from /24 to /30 are supported. Devices that block these first checks may not be found.</p>
             <label className="mt-4 flex cursor-pointer items-start gap-2.5 rounded-lg border border-white/[0.07] bg-black/20 p-3 text-[11px] leading-relaxed text-zinc-400"><input type="checkbox" checked={rangePermissionConfirmed} onChange={(event) => setRangePermissionConfirmed(event.target.checked)} className="mt-0.5 accent-red-500" /><span>I own this range or have permission to check it.</span></label>
             <div className="mt-5 flex justify-end gap-2"><button onClick={() => { setRangeToConfirm(null); setRangePermissionConfirmed(false); }} className="rounded-lg border border-white/10 px-3 py-2 text-[10px] font-medium text-zinc-400 hover:bg-white/[0.05]">Cancel</button><button disabled={!rangePermissionConfirmed || addressCount === null || running !== ""} onClick={startNetworkDiscovery} className="rounded-lg bg-red-600 px-3 py-2 text-[10px] font-semibold text-white hover:bg-red-500 disabled:cursor-not-allowed disabled:opacity-40">Start scan</button></div>
           </section>
