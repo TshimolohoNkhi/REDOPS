@@ -11,6 +11,7 @@ use crate::core::{Assessment, EnvironmentKind, TargetKind};
 // This first version only tries these common TCP ports. It never chooses ports
 // from a network range or invents additional targets.
 const COMMON_TCP_PORTS: [u16; 12] = [21, 22, 25, 53, 80, 110, 143, 443, 445, 3306, 5432, 8080];
+const DEVICE_CHECK_PORTS: [u16; 3] = [22, 80, 443];
 const PORTS_AT_ONCE: usize = 4;
 const CONNECTION_TIMEOUT: Duration = Duration::from_millis(1200);
 const RANGE_CHECKS_AT_ONCE: usize = 32;
@@ -221,42 +222,39 @@ pub async fn discover_network(
         .collect();
     let mut host_results = vec![Vec::new(); addresses.len()];
 
-    // Make a fixed number of connection attempts at once to keep the scan bounded.
-    let mut probes = Vec::with_capacity(addresses.len() * COMMON_TCP_PORTS.len());
+    // First look for a response on three common ports across the selected range.
+    let mut probes = Vec::with_capacity(addresses.len() * DEVICE_CHECK_PORTS.len());
     for (index, address) in addresses.iter().enumerate() {
-        for port in COMMON_TCP_PORTS {
+        for port in DEVICE_CHECK_PORTS {
             probes.push((index, address.clone(), port));
         }
     }
+    run_network_probes(&probes, &mut host_results).await?;
 
-    for group in probes.chunks(RANGE_CHECKS_AT_ONCE) {
-        let mut attempts = JoinSet::new();
-        for (host_index, address, port) in group {
-            let host_index = *host_index;
-            let address = address.clone();
-            let port = *port;
-            attempts.spawn(async move {
-                (
-                    host_index,
-                    check_port_with_timeout(address, port, RANGE_CONNECTION_TIMEOUT).await,
-                )
-            });
-        }
-        while let Some(result) = attempts.join_next().await {
-            let (host_index, port_result) =
-                result.map_err(|error| format!("Port check task failed: {error}"))?;
-            host_results[host_index].push(port_result);
+    // Only try the rest of the common ports on addresses that replied above.
+    let mut follow_up_probes = Vec::new();
+    for (index, address) in addresses.iter().enumerate() {
+        let replied = host_results[index]
+            .iter()
+            .any(|result| matches!(result.outcome, PortOutcome::Open | PortOutcome::Closed));
+        if replied {
+            for port in COMMON_TCP_PORTS {
+                if !DEVICE_CHECK_PORTS.contains(&port) {
+                    follow_up_probes.push((index, address.clone(), port));
+                }
+            }
         }
     }
+    run_network_probes(&follow_up_probes, &mut host_results).await?;
 
     let hosts = addresses
         .into_iter()
         .zip(host_results)
         .map(|(address, mut results)| {
             results.sort_by_key(|result| result.port);
-            let responded = results.iter().any(|result| {
-                matches!(result.outcome, PortOutcome::Open | PortOutcome::Closed)
-            });
+            let responded = results
+                .iter()
+                .any(|result| matches!(result.outcome, PortOutcome::Open | PortOutcome::Closed));
             DiscoveredHost {
                 address,
                 responded,
@@ -313,7 +311,9 @@ fn parse_private_range(value: &str) -> Result<PrivateRange, String> {
     let first_address = std::net::Ipv4Addr::from(first);
     let last_address = std::net::Ipv4Addr::from(last);
     if !is_private_ipv4(first_address) || !is_private_ipv4(last_address) {
-        return Err("Only private local ranges (10.x, 172.16–31.x, or 192.168.x) are allowed".to_string());
+        return Err(
+            "Only private local ranges (10.x, 172.16–31.x, or 192.168.x) are allowed".to_string(),
+        );
     }
 
     Ok(PrivateRange {
@@ -330,11 +330,7 @@ fn is_private_ipv4(address: std::net::Ipv4Addr) -> bool {
         || (octets[0] == 192 && octets[1] == 168)
 }
 
-async fn check_port_with_timeout(
-    host: String,
-    port: u16,
-    duration: Duration,
-) -> DiscoveredPort {
+async fn check_port_with_timeout(host: String, port: u16, duration: Duration) -> DiscoveredPort {
     let started = Instant::now();
     let outcome = match timeout(duration, TcpStream::connect((host.as_str(), port))).await {
         Ok(Ok(_stream)) => PortOutcome::Open,
@@ -350,4 +346,31 @@ async fn check_port_with_timeout(
         outcome,
         duration_ms: started.elapsed().as_millis(),
     }
+}
+
+// Keep no more than 32 TCP attempts active at the same time.
+async fn run_network_probes(
+    probes: &[(usize, String, u16)],
+    host_results: &mut [Vec<DiscoveredPort>],
+) -> Result<(), String> {
+    for group in probes.chunks(RANGE_CHECKS_AT_ONCE) {
+        let mut attempts = JoinSet::new();
+        for (host_index, address, port) in group {
+            let host_index = *host_index;
+            let address = address.clone();
+            let port = *port;
+            attempts.spawn(async move {
+                (
+                    host_index,
+                    check_port_with_timeout(address, port, RANGE_CONNECTION_TIMEOUT).await,
+                )
+            });
+        }
+        while let Some(result) = attempts.join_next().await {
+            let (host_index, port_result) =
+                result.map_err(|error| format!("Port check task failed: {error}"))?;
+            host_results[host_index].push(port_result);
+        }
+    }
+    Ok(())
 }

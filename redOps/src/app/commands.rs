@@ -85,7 +85,10 @@ pub async fn list_network_discovery_runs(
     assessment_id: String,
     state: State<'_, AppState>,
 ) -> Result<Vec<NetworkDiscoveryRun>, String> {
-    state.storage.list_network_discovery_runs(&assessment_id).await
+    state
+        .storage
+        .list_network_discovery_runs(&assessment_id)
+        .await
 }
 
 #[tauri::command]

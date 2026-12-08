@@ -104,7 +104,12 @@ export default function AssessmentDetails({ assessment, onClose }: Props) {
   }
 
   async function startNetworkDiscovery() {
-    if (!rangeToConfirm || !rangePermissionConfirmed || !isTauri()) return;
+    if (!isTauri()) {
+      setError("Run network discovery in the redOps desktop app.");
+      setRangeToConfirm(null);
+      return;
+    }
+    if (!rangeToConfirm || !rangePermissionConfirmed) return;
     const { environment, targetIndex } = rangeToConfirm;
     const runningKey = `network-${environment.kind}-${targetIndex}`;
     setRunning(runningKey);
@@ -150,7 +155,7 @@ export default function AssessmentDetails({ assessment, onClose }: Props) {
         <div className="space-y-6 px-6 py-5">
           <div className="rounded-xl border border-amber-500/15 bg-amber-500/[0.035] p-4">
             <p className="flex items-center gap-2 text-xs font-medium text-amber-200"><Activity size={14} /> Small discovery checks</p>
-            <p className="mt-1.5 text-[11px] leading-relaxed text-zinc-500">A port check tries one saved port. Host discovery checks 12 common TCP ports on one saved host. A range scan checks those ports across a small private network range. These checks do not test for vulnerabilities or run exploits.</p>
+            <p className="mt-1.5 text-[11px] leading-relaxed text-zinc-500">A port check tries one saved port. Host discovery checks 12 common TCP ports on one saved host. A range scan first checks three ports across the private range, then checks the remaining ports only on devices that reply. These checks do not test for vulnerabilities or run exploits.</p>
           </div>
 
           <section>
@@ -247,7 +252,7 @@ export default function AssessmentDetails({ assessment, onClose }: Props) {
             <p className="text-[10px] font-semibold uppercase tracking-[.18em] text-amber-300">Review network scan</p>
             <h3 id="range-confirm-title" className="mt-2 text-lg font-semibold text-white">Check this private range?</h3>
             <p className="mt-2 text-xs leading-relaxed text-zinc-400">Range: <code className="text-zinc-200">{target?.address}</code></p>
-            <p className="mt-2 text-xs leading-relaxed text-zinc-500">RedOps will try 12 common TCP ports on up to {addressCount ?? "an unsupported number of"} device addresses. Only private IPv4 ranges from /24 to /30 are supported. This may take a little while.</p>
+            <p className="mt-2 text-xs leading-relaxed text-zinc-500">RedOps first tries 3 TCP ports on up to {addressCount ?? "an unsupported number of"} addresses. It then checks the remaining ports only on devices that reply. Only private IPv4 ranges from /24 to /30 are supported. Devices that block these first checks may not be found.</p>
             <label className="mt-4 flex cursor-pointer items-start gap-2.5 rounded-lg border border-white/[0.07] bg-black/20 p-3 text-[11px] leading-relaxed text-zinc-400"><input type="checkbox" checked={rangePermissionConfirmed} onChange={(event) => setRangePermissionConfirmed(event.target.checked)} className="mt-0.5 accent-red-500" /><span>I own this range or have permission to check it.</span></label>
             <div className="mt-5 flex justify-end gap-2"><button onClick={() => { setRangeToConfirm(null); setRangePermissionConfirmed(false); }} className="rounded-lg border border-white/10 px-3 py-2 text-[10px] font-medium text-zinc-400 hover:bg-white/[0.05]">Cancel</button><button disabled={!rangePermissionConfirmed || addressCount === null || running !== ""} onClick={startNetworkDiscovery} className="rounded-lg bg-red-600 px-3 py-2 text-[10px] font-semibold text-white hover:bg-red-500 disabled:cursor-not-allowed disabled:opacity-40">Start scan</button></div>
           </section>
