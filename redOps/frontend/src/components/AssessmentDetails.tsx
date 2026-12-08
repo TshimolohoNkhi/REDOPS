@@ -86,7 +86,7 @@ export default function AssessmentDetails({ assessment, onClose }: Props) {
               {assessment.environments.map((environment) => (
                 <article key={environment.kind} className="rounded-xl border border-white/[0.08] bg-white/[0.02] p-4">
                   <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-                    <div><h4 className="text-xs font-semibold text-zinc-200">{environmentLabel[environment.kind]}</h4><p className="mt-1 text-[10px] text-zinc-600">Starts {triggerLabel[environment.trigger].toLowerCase()} · {environment.profile} profile</p></div>
+                    <div><h4 className="text-xs font-semibold text-zinc-200">{environmentLabel[environment.kind]}</h4><p className="mt-1 text-[10px] text-zinc-600">Preferred start: {triggerLabel[environment.trigger].toLowerCase()} · {environment.profile} profile</p></div>
                     <span className="rounded-full border border-white/10 px-2.5 py-1 text-[9px] uppercase tracking-wider text-zinc-500">{environment.targets.length} target{environment.targets.length === 1 ? "" : "s"}</span>
                   </div>
                   <div className="space-y-2">
@@ -117,7 +117,7 @@ export default function AssessmentDetails({ assessment, onClose }: Props) {
             )}
           </section>
 
-          <p className="flex items-center gap-2 border-t border-white/[0.06] pt-4 text-[10px] text-zinc-600"><ShieldCheck size={13} className="text-emerald-700" /> Results are stored in your PostgreSQL database.</p>
+          <p className="flex items-center gap-2 border-t border-white/[0.06] pt-4 text-[10px] text-zinc-600"><ShieldCheck size={13} className="text-emerald-700" /> {isTauri() ? "Results are stored in your PostgreSQL database." : "Browser preview results are not saved to PostgreSQL."}</p>
         </div>
       </section>
     </div>

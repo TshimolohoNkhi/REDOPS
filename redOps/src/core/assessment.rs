@@ -2,6 +2,7 @@ use std::collections::HashSet;
 
 use serde::{Deserialize, Serialize};
 
+// An assessment is a project that can contain more than one environment.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Assessment {
@@ -12,6 +13,7 @@ pub struct Assessment {
     pub authorization_confirmed: bool,
 }
 
+// An environment keeps its own targets and scan preferences.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AssessmentEnvironment {
@@ -21,6 +23,7 @@ pub struct AssessmentEnvironment {
     pub profile: ScanProfile,
 }
 
+// These are the two environments redOps supports in the first version.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Hash)]
 #[serde(rename_all = "camelCase")]
 pub enum EnvironmentKind {
@@ -28,6 +31,7 @@ pub enum EnvironmentKind {
     Staging,
 }
 
+// A target is one local service, host, or network range.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AssessmentTarget {
@@ -44,6 +48,7 @@ pub enum TargetKind {
     Network,
 }
 
+// Triggers are saved preferences; the scheduler is not active yet.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ScanTrigger {
@@ -54,6 +59,7 @@ pub enum ScanTrigger {
     Daily,
 }
 
+// Profiles are saved preferences; full scans are not active yet.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ScanProfile {

@@ -83,7 +83,7 @@ export default function AssessmentForm({ onClose, onCreate }: Props) {
           <div>
             <p className="mb-2 text-[10px] font-semibold uppercase tracking-[.2em] text-red-400">New assessment</p>
             <h2 id="assessment-form-title" className="text-xl font-semibold tracking-tight text-white">Set up your workspace</h2>
-            <p className="mt-1.5 text-sm text-zinc-500">Choose where to check and how often to run it.</p>
+          <p className="mt-1.5 text-sm text-zinc-500">Choose where you want checks to run.</p>
           </div>
           <button onClick={onClose} className="rounded-lg p-2 text-zinc-500 hover:bg-white/[0.06] hover:text-white" aria-label="Close dialog"><X size={18} /></button>
         </header>
@@ -135,7 +135,7 @@ export default function AssessmentForm({ onClose, onCreate }: Props) {
                       </label>
                     )}
                     <label className="block">
-                      <span className="mb-1.5 block text-[10px] text-zinc-500">Start checks</span>
+                      <span className="mb-1.5 block text-[10px] text-zinc-500">Preferred start</span>
                       <select value={environment.trigger} onChange={(event) => updateEnvironment(index, { trigger: event.target.value as ScanTrigger })} className="field">
                         <option value="manual">Manually</option>
                         <option value="onChange">After each code change</option>
@@ -145,14 +145,14 @@ export default function AssessmentForm({ onClose, onCreate }: Props) {
                       </select>
                     </label>
                     <label className="block sm:col-span-2">
-                      <span className="mb-1.5 block text-[10px] text-zinc-500">Check size</span>
+                      <span className="mb-1.5 block text-[10px] text-zinc-500">Saved scan profile</span>
                       <select value={environment.profile} onChange={(event) => updateEnvironment(index, { profile: event.target.value as ScanProfile })} className="field">
-                        <option value="focused">Focused checks</option>
-                        <option value="full">Full scan</option>
+                        <option value="focused">Focused checks · saved only</option>
+                        <option value="full">Full scan · saved only</option>
                       </select>
                     </label>
                   </div>
-                  <p className="mt-3 flex items-center gap-1.5 text-[10px] text-zinc-600"><LockKeyhole size={11} /> These settings are saved. Automatic schedules are coming later.</p>
+                  <p className="mt-3 flex items-center gap-1.5 text-[10px] text-zinc-600"><LockKeyhole size={11} /> Preferences are saved. Scheduling and full scans are not active yet.</p>
                 </section>
               );
             })}

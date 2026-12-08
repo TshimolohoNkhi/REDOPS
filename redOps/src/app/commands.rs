@@ -7,11 +7,13 @@ use crate::{
 };
 
 #[tauri::command]
+// This gives the screen all assessment drafts saved in PostgreSQL.
 pub async fn list_assessments(state: State<'_, AppState>) -> Result<Vec<Assessment>, String> {
     state.storage.list_assessments().await
 }
 
 #[tauri::command]
+// This checks the request, saves it, and sends the saved draft back to the screen.
 pub async fn create_assessment(
     request: CreateAssessmentRequest,
     state: State<'_, AppState>,
@@ -23,11 +25,13 @@ pub async fn create_assessment(
 }
 
 #[tauri::command]
+// This loads the saved endpoint-check history for one assessment.
 pub async fn list_scan_runs(assessment_id: String, state: State<'_, AppState>) -> Result<Vec<ScanRun>, String> {
     state.storage.list_scan_runs(&assessment_id).await
 }
 
 #[tauri::command]
+// This runs one small check against a target already saved in the assessment.
 pub async fn run_target_check(
     request: RunScanRequest,
     state: State<'_, AppState>,
