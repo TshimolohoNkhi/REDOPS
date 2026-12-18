@@ -106,7 +106,7 @@ impl Assessment {
 
         let mut seen_environments = HashSet::new();
         for environment in &request.environments {
-            if !seen_environments.insert(environment.kind.clone()) {
+            if !seen_environments.insert(environment.kind) {
                 return Err(AssessmentError::DuplicateEnvironment);
             }
         }
