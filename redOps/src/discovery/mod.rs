@@ -1,21 +1,22 @@
 //! Small, controlled checks for services on one saved host.
+//! Every scan here must first pass `safety::authorize_scan`.
 
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::{
+    net::IpAddr,
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+};
 
 use serde::{Deserialize, Serialize};
 use tokio::{net::TcpStream, task::JoinSet, time::timeout};
 use uuid::Uuid;
 
-use crate::core::{Assessment, EnvironmentKind, TargetKind};
-
-// This first version only tries these common TCP ports. It never chooses ports
-// from a network range or invents additional targets.
-const COMMON_TCP_PORTS: [u16; 13] = [21, 22, 23, 25, 53, 80, 110, 143, 443, 445, 3306, 5432, 8080];
-const DEVICE_CHECK_PORTS: [u16; 4] = [22, 23, 80, 443];
-const PORTS_AT_ONCE: usize = 4;
-const CONNECTION_TIMEOUT: Duration = Duration::from_millis(1200);
-const RANGE_CHECKS_AT_ONCE: usize = 32;
-const RANGE_CONNECTION_TIMEOUT: Duration = Duration::from_millis(500);
+use crate::{
+    core::{Assessment, EnvironmentKind},
+    safety::{
+        self, ApprovedScope, COMMON_TCP_PORTS, DEVICE_CHECK_PORTS, ScanDenied, ScanKind,
+        ScanLimits, ScanRequest,
+    },
+};
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -23,6 +24,8 @@ pub struct DiscoverHostRequest {
     pub assessment_id: String,
     pub environment: EnvironmentKind,
     pub target_index: usize,
+    // The target as the screen showed it; a changed target is refused.
+    pub expected_target: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -34,6 +37,9 @@ pub struct HostDiscoveryRun {
     pub target: String,
     pub results: Vec<DiscoveredPort>,
     pub created_at: i64,
+    // Runs saved before scope records existed have none.
+    #[serde(default)]
+    pub approved_scope: Option<ApprovedScope>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -69,6 +75,8 @@ pub struct DiscoverNetworkRequest {
     pub assessment_id: String,
     pub environment: EnvironmentKind,
     pub target_index: usize,
+    // The range as the screen showed it; a changed range is refused.
+    pub expected_target: String,
     // The screen sets this only after the user reviews and confirms the range.
     pub confirmed: bool,
 }
@@ -83,6 +91,8 @@ pub struct NetworkDiscoveryRun {
     pub addresses_checked: usize,
     pub hosts: Vec<DiscoveredHost>,
     pub created_at: i64,
+    #[serde(default)]
+    pub approved_scope: Option<ApprovedScope>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -94,117 +104,70 @@ pub struct DiscoveredHost {
     pub results: Vec<DiscoveredPort>,
 }
 
+fn now_seconds() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs() as i64
+}
+
 /// Checks a fixed set of TCP ports on one host already saved in the assessment.
 pub async fn discover_host(
     assessment: &Assessment,
     request: &DiscoverHostRequest,
 ) -> Result<HostDiscoveryRun, String> {
-    if !assessment.authorization_confirmed {
-        return Err("Confirm authorization before running discovery".to_string());
-    }
+    let approved = safety::authorize_scan(
+        assessment,
+        &ScanRequest {
+            kind: ScanKind::HostPorts,
+            environment: request.environment,
+            target_index: request.target_index,
+            expected_target: &request.expected_target,
+            range_confirmed: false,
+        },
+    )?;
+    // Look the name up once; every connection below goes to these exact addresses.
+    let resolved = safety::resolve_approved_host(
+        &approved.target.address,
+        approved.target.port.unwrap_or(0),
+        &approved.limits,
+    )
+    .await?;
+    let scope = approved.scope(resolved.iter().map(IpAddr::to_string).collect());
+    let address = resolved[0].to_string();
 
-    let environment = assessment
-        .environments
-        .iter()
-        .find(|item| item.kind == request.environment)
-        .ok_or_else(|| "That environment is not part of this assessment".to_string())?;
-    let target = environment
-        .targets
-        .get(request.target_index)
-        .ok_or_else(|| "That target is not part of this assessment".to_string())?;
-
-    if !matches!(target.kind, TargetKind::Host) {
-        return Err("Common-port discovery is available for saved host targets only".to_string());
-    }
-    validate_host_name(&target.address)?;
-
-    let mut results = Vec::with_capacity(COMMON_TCP_PORTS.len());
-    // Run only four connection attempts together to avoid sending a burst of traffic.
-    for port_group in COMMON_TCP_PORTS.chunks(PORTS_AT_ONCE) {
-        let mut attempts = JoinSet::new();
-        for port in port_group {
-            let address = target.address.clone();
-            let port = *port;
-            attempts.spawn(async move { check_port(address, port).await });
+    let limits = approved.limits;
+    let results = safety::within_run_limit(&limits, async {
+        let mut results = Vec::with_capacity(COMMON_TCP_PORTS.len());
+        // Only a few connection attempts at a time, to avoid sending a burst of traffic.
+        for port_group in COMMON_TCP_PORTS.chunks(limits.max_parallel as usize) {
+            let mut attempts = JoinSet::new();
+            for port in port_group {
+                let address = address.clone();
+                let port = *port;
+                attempts.spawn(async move {
+                    check_port_with_timeout(address, port, limits.connect_timeout()).await
+                });
+            }
+            while let Some(result) = attempts.join_next().await {
+                let result = result.map_err(|error| format!("Port check task failed: {error}"))?;
+                results.push(result);
+            }
         }
-        while let Some(result) = attempts.join_next().await {
-            let result = result.map_err(|error| format!("Port check task failed: {error}"))?;
-            results.push(result);
-        }
-    }
-    results.sort_by_key(|result| result.port);
+        results.sort_by_key(|result| result.port);
+        Ok(results)
+    })
+    .await?;
 
     Ok(HostDiscoveryRun {
         id: Uuid::new_v4().to_string(),
         assessment_id: assessment.id.clone(),
         environment: request.environment,
-        target: target.address.clone(),
+        target: approved.target.address.clone(),
         results,
-        created_at: SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_secs() as i64,
+        created_at: now_seconds(),
+        approved_scope: Some(scope),
     })
-}
-
-// Reject URLs, paths, spaces, and malformed host names before making connections.
-fn validate_host_name(host: &str) -> Result<(), String> {
-    if host.is_empty()
-        || host.len() > 253
-        || host
-            .chars()
-            .any(|character| matches!(character, '/' | '\\' | '@' | ' ' | '\t' | '\n'))
-    {
-        return Err("Enter a host name or IP address, without a URL or path".to_string());
-    }
-    if host.parse::<std::net::IpAddr>().is_ok() {
-        return Ok(());
-    }
-
-    let valid_name = host.split('.').all(|label| {
-        !label.is_empty()
-            && label.len() <= 63
-            && !label.starts_with('-')
-            && !label.ends_with('-')
-            && label
-                .chars()
-                .all(|character| character.is_ascii_alphanumeric() || character == '-')
-    });
-    if valid_name {
-        Ok(())
-    } else {
-        Err("Enter a valid host name or IP address".to_string())
-    }
-}
-
-// A port is called open only when the TCP connection succeeds.
-async fn check_port(host: String, port: u16) -> DiscoveredPort {
-    let started = Instant::now();
-    let outcome = match timeout(
-        CONNECTION_TIMEOUT,
-        TcpStream::connect((host.as_str(), port)),
-    )
-    .await
-    {
-        Ok(Ok(_stream)) => PortOutcome::Open,
-        Ok(Err(error)) if error.kind() == std::io::ErrorKind::ConnectionRefused => {
-            PortOutcome::Closed
-        }
-        Ok(Err(_)) => PortOutcome::Unreachable,
-        Err(_) => PortOutcome::TimedOut,
-    };
-    let service = if matches!(outcome, PortOutcome::Open) {
-        identify_service(&host, port, CONNECTION_TIMEOUT).await
-    } else {
-        None
-    };
-
-    DiscoveredPort {
-        port,
-        outcome,
-        duration_ms: started.elapsed().as_millis(),
-        service,
-    }
 }
 
 /// Checks common TCP ports across one small, private IPv4 range the user confirmed.
@@ -212,30 +175,38 @@ pub async fn discover_network(
     assessment: &Assessment,
     request: &DiscoverNetworkRequest,
 ) -> Result<NetworkDiscoveryRun, String> {
-    if !assessment.authorization_confirmed {
-        return Err("Confirm authorization before running discovery".to_string());
-    }
-    if !request.confirmed {
-        return Err("Review and confirm the network range before starting".to_string());
-    }
+    let approved = safety::authorize_scan(
+        assessment,
+        &ScanRequest {
+            kind: ScanKind::NetworkRange,
+            environment: request.environment,
+            target_index: request.target_index,
+            expected_target: &request.expected_target,
+            range_confirmed: request.confirmed,
+        },
+    )?;
+    let addresses = approved.range_addresses();
+    let scope = approved.scope(addresses.clone());
+    let limits = approved.limits;
 
-    let environment = assessment
-        .environments
-        .iter()
-        .find(|item| item.kind == request.environment)
-        .ok_or_else(|| "That environment is not part of this assessment".to_string())?;
-    let target = environment
-        .targets
-        .get(request.target_index)
-        .ok_or_else(|| "That target is not part of this assessment".to_string())?;
-    if !matches!(target.kind, TargetKind::Network) {
-        return Err("Network discovery needs a saved network-range target".to_string());
-    }
+    let hosts = safety::within_run_limit(&limits, scan_range(&addresses, &limits)).await?;
 
-    let range = parse_private_range(&target.address)?;
-    let addresses: Vec<String> = (range.first..=range.last)
-        .map(|number| std::net::Ipv4Addr::from(number).to_string())
-        .collect();
+    Ok(NetworkDiscoveryRun {
+        id: Uuid::new_v4().to_string(),
+        assessment_id: assessment.id.clone(),
+        environment: request.environment,
+        range: approved.target.address.clone(),
+        addresses_checked: addresses.len(),
+        hosts,
+        created_at: now_seconds(),
+        approved_scope: Some(scope),
+    })
+}
+
+async fn scan_range(
+    addresses: &[String],
+    limits: &ScanLimits,
+) -> Result<Vec<DiscoveredHost>, String> {
     let mut host_results = vec![Vec::new(); addresses.len()];
 
     // First look for a response on four common ports across the selected range.
@@ -245,7 +216,8 @@ pub async fn discover_network(
             probes.push((index, address.clone(), port));
         }
     }
-    run_network_probes(&probes, &mut host_results).await?;
+    ensure_within_request_limit(probes.len(), limits)?;
+    run_network_probes(&probes, &mut host_results, limits).await?;
 
     // Only try the rest of the common ports on addresses that replied above.
     let mut follow_up_probes = Vec::new();
@@ -261,10 +233,13 @@ pub async fn discover_network(
             }
         }
     }
-    run_network_probes(&follow_up_probes, &mut host_results).await?;
+    // Count what is actually about to be sent, not just the worst case.
+    ensure_within_request_limit(probes.len() + follow_up_probes.len(), limits)?;
+    run_network_probes(&follow_up_probes, &mut host_results, limits).await?;
 
-    let hosts = addresses
-        .into_iter()
+    Ok(addresses
+        .iter()
+        .cloned()
         .zip(host_results)
         .map(|(address, mut results)| {
             results.sort_by_key(|result| result.port);
@@ -277,76 +252,28 @@ pub async fn discover_network(
                 results,
             }
         })
-        .collect();
-
-    Ok(NetworkDiscoveryRun {
-        id: Uuid::new_v4().to_string(),
-        assessment_id: assessment.id.clone(),
-        environment: request.environment,
-        range: target.address.clone(),
-        addresses_checked: range.count,
-        hosts,
-        created_at: SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_secs() as i64,
-    })
+        .collect())
 }
 
-struct PrivateRange {
-    first: u32,
-    last: u32,
-    count: usize,
-}
-
-// Only small RFC1918 private ranges are accepted. The /24 limit keeps the first
-// network scan to at most 254 device addresses.
-fn parse_private_range(value: &str) -> Result<PrivateRange, String> {
-    let (address, prefix) = value
-        .split_once('/')
-        .ok_or_else(|| "Enter a private IPv4 range such as 192.168.1.0/24".to_string())?;
-    let address = address
-        .parse::<std::net::Ipv4Addr>()
-        .map_err(|_| "Use an IPv4 network range such as 192.168.1.0/24".to_string())?;
-    let prefix = prefix
-        .parse::<u8>()
-        .map_err(|_| "Use a range size between /24 and /30".to_string())?;
-    if !(24..=30).contains(&prefix) {
-        return Err("For now, choose a small range from /24 to /30".to_string());
+// Each probe is one connection attempt, and an open port may add one more to identify it.
+fn ensure_within_request_limit(probes: usize, limits: &ScanLimits) -> Result<(), String> {
+    let worst_case = probes as u64 * 2;
+    if worst_case > u64::from(limits.max_requests) {
+        return Err(ScanDenied::TooManyRequests {
+            requested: worst_case,
+            limit: limits.max_requests,
+        }
+        .into());
     }
-
-    let mask = u32::MAX << (32 - prefix);
-    let address_number = u32::from(address);
-    let network = address_number & mask;
-    if network != address_number {
-        return Err("Use the network address, such as 192.168.1.0/24".to_string());
-    }
-    let broadcast = network | !mask;
-    let first = network + 1;
-    let last = broadcast - 1;
-    let first_address = std::net::Ipv4Addr::from(first);
-    let last_address = std::net::Ipv4Addr::from(last);
-    if !is_private_ipv4(first_address) || !is_private_ipv4(last_address) {
-        return Err(
-            "Only private local ranges (10.x, 172.16–31.x, or 192.168.x) are allowed".to_string(),
-        );
-    }
-
-    Ok(PrivateRange {
-        first,
-        last,
-        count: (last - first + 1) as usize,
-    })
+    Ok(())
 }
 
-fn is_private_ipv4(address: std::net::Ipv4Addr) -> bool {
-    let octets = address.octets();
-    octets[0] == 10
-        || (octets[0] == 172 && (16..=31).contains(&octets[1]))
-        || (octets[0] == 192 && octets[1] == 168)
-}
-
-async fn check_port_with_timeout(host: String, port: u16, duration: Duration) -> DiscoveredPort {
+// A port is called open only when the TCP connection succeeds.
+pub(crate) async fn check_port_with_timeout(
+    host: String,
+    port: u16,
+    duration: Duration,
+) -> DiscoveredPort {
     let started = Instant::now();
     let outcome = match timeout(duration, TcpStream::connect((host.as_str(), port))).await {
         Ok(Ok(_stream)) => PortOutcome::Open,
@@ -600,21 +527,23 @@ fn safe_excerpt(value: &str) -> String {
         .collect()
 }
 
-// Keep no more than 32 TCP attempts active at the same time.
+// Keep the number of TCP attempts active at the same time within the approved limit.
 async fn run_network_probes(
     probes: &[(usize, String, u16)],
     host_results: &mut [Vec<DiscoveredPort>],
+    limits: &ScanLimits,
 ) -> Result<(), String> {
-    for group in probes.chunks(RANGE_CHECKS_AT_ONCE) {
+    for group in probes.chunks(limits.max_parallel as usize) {
         let mut attempts = JoinSet::new();
         for (host_index, address, port) in group {
             let host_index = *host_index;
             let address = address.clone();
             let port = *port;
+            let wait = limits.connect_timeout();
             attempts.spawn(async move {
                 (
                     host_index,
-                    check_port_with_timeout(address, port, RANGE_CONNECTION_TIMEOUT).await,
+                    check_port_with_timeout(address, port, wait).await,
                 )
             });
         }
@@ -632,100 +561,10 @@ mod tests {
     use super::*;
     use crate::core::{
         AssessmentEnvironment, AssessmentStatus, AssessmentTarget, ScanProfile, ScanTrigger,
+        TargetKind,
     };
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpListener;
-
-    // ---------- host name checks ----------
-
-    #[test]
-    fn accepts_valid_host_names_and_ip_addresses() {
-        for host in ["example.com", "my-host", "10.0.0.5", "::1", "a.b.c.d"] {
-            assert!(
-                validate_host_name(host).is_ok(),
-                "{host} should be accepted"
-            );
-        }
-    }
-
-    #[test]
-    fn rejects_urls_paths_and_malformed_host_names() {
-        let too_long_label = "a".repeat(64);
-        let too_long_name = format!("{}.com", "a".repeat(250));
-        for host in [
-            "",
-            "http://example.com",
-            "example.com/path",
-            "user@example.com",
-            "has space.com",
-            "-leading.com",
-            "trailing-.com",
-            "double..dot",
-            "under_score.com",
-            too_long_label.as_str(),
-            too_long_name.as_str(),
-        ] {
-            assert!(
-                validate_host_name(host).is_err(),
-                "{host:?} should be rejected"
-            );
-        }
-    }
-
-    // ---------- private range checks ----------
-
-    #[test]
-    fn accepts_small_private_ranges() {
-        let range = parse_private_range("192.168.1.0/24").unwrap();
-        assert_eq!(range.count, 254);
-        assert_eq!(
-            std::net::Ipv4Addr::from(range.first).to_string(),
-            "192.168.1.1"
-        );
-        assert_eq!(
-            std::net::Ipv4Addr::from(range.last).to_string(),
-            "192.168.1.254"
-        );
-
-        assert_eq!(parse_private_range("10.0.0.0/30").unwrap().count, 2);
-        assert!(parse_private_range("172.16.0.0/24").is_ok());
-        assert!(parse_private_range("172.31.255.0/24").is_ok());
-    }
-
-    #[test]
-    fn rejects_public_oversized_and_malformed_ranges() {
-        for value in [
-            "8.8.8.0/24",      // public internet
-            "172.15.0.0/24",   // just below the private block
-            "172.32.0.0/24",   // just above the private block
-            "192.168.0.0/16",  // too big
-            "192.168.1.0/31",  // too small
-            "192.168.1.5/24",  // not the network address
-            "192.168.1.0",     // no prefix
-            "192.168.1.0/abc", // prefix not a number
-            "not-an-ip/24",    // not IPv4
-            "::1/24",          // IPv6
-            "",
-        ] {
-            assert!(
-                parse_private_range(value).is_err(),
-                "{value:?} should be rejected"
-            );
-        }
-    }
-
-    #[test]
-    fn private_address_boundaries() {
-        use std::net::Ipv4Addr;
-        assert!(is_private_ipv4(Ipv4Addr::new(10, 1, 2, 3)));
-        assert!(is_private_ipv4(Ipv4Addr::new(172, 16, 0, 1)));
-        assert!(is_private_ipv4(Ipv4Addr::new(172, 31, 0, 1)));
-        assert!(is_private_ipv4(Ipv4Addr::new(192, 168, 0, 1)));
-        assert!(!is_private_ipv4(Ipv4Addr::new(172, 15, 0, 1)));
-        assert!(!is_private_ipv4(Ipv4Addr::new(172, 32, 0, 1)));
-        assert!(!is_private_ipv4(Ipv4Addr::new(192, 169, 0, 1)));
-        assert!(!is_private_ipv4(Ipv4Addr::new(8, 8, 8, 8)));
-    }
 
     // ---------- evidence text ----------
 
@@ -778,19 +617,30 @@ mod tests {
         }
     }
 
-    fn host_request(environment: EnvironmentKind, target_index: usize) -> DiscoverHostRequest {
+    // `shown` is the target text the screen displayed when the user clicked.
+    fn host_request(
+        environment: EnvironmentKind,
+        target_index: usize,
+        shown: &str,
+    ) -> DiscoverHostRequest {
         DiscoverHostRequest {
             assessment_id: "a1".to_owned(),
             environment,
             target_index,
+            expected_target: shown.to_owned(),
         }
     }
 
-    fn network_request(confirmed: bool, target_index: usize) -> DiscoverNetworkRequest {
+    fn network_request(
+        confirmed: bool,
+        target_index: usize,
+        shown: &str,
+    ) -> DiscoverNetworkRequest {
         DiscoverNetworkRequest {
             assessment_id: "a1".to_owned(),
             environment: EnvironmentKind::Development,
             target_index,
+            expected_target: shown.to_owned(),
             confirmed,
         }
     }
@@ -798,9 +648,12 @@ mod tests {
     #[tokio::test]
     async fn host_discovery_refuses_without_authorization() {
         let assessment = assessment_with(TargetKind::Host, "127.0.0.1", false);
-        let error = discover_host(&assessment, &host_request(EnvironmentKind::Development, 0))
-            .await
-            .unwrap_err();
+        let error = discover_host(
+            &assessment,
+            &host_request(EnvironmentKind::Development, 0, "127.0.0.1"),
+        )
+        .await
+        .unwrap_err();
         assert!(error.contains("authorization"));
     }
 
@@ -808,21 +661,30 @@ mod tests {
     async fn host_discovery_refuses_unknown_environment_target_and_wrong_kind() {
         let assessment = assessment_with(TargetKind::Host, "127.0.0.1", true);
         assert!(
-            discover_host(&assessment, &host_request(EnvironmentKind::Staging, 0))
-                .await
-                .is_err()
+            discover_host(
+                &assessment,
+                &host_request(EnvironmentKind::Staging, 0, "127.0.0.1")
+            )
+            .await
+            .is_err()
         );
         assert!(
-            discover_host(&assessment, &host_request(EnvironmentKind::Development, 5))
-                .await
-                .is_err()
+            discover_host(
+                &assessment,
+                &host_request(EnvironmentKind::Development, 5, "127.0.0.1")
+            )
+            .await
+            .is_err()
         );
 
         let network = assessment_with(TargetKind::Network, "192.168.1.0/24", true);
         assert!(
-            discover_host(&network, &host_request(EnvironmentKind::Development, 0))
-                .await
-                .is_err()
+            discover_host(
+                &network,
+                &host_request(EnvironmentKind::Development, 0, "192.168.1.0/24")
+            )
+            .await
+            .is_err()
         );
     }
 
@@ -830,37 +692,52 @@ mod tests {
     async fn host_discovery_refuses_a_malformed_host_name() {
         let assessment = assessment_with(TargetKind::Host, "http://example.com/x", true);
         assert!(
-            discover_host(&assessment, &host_request(EnvironmentKind::Development, 0))
-                .await
-                .is_err()
+            discover_host(
+                &assessment,
+                &host_request(EnvironmentKind::Development, 0, "http://example.com/x")
+            )
+            .await
+            .is_err()
         );
+    }
+
+    #[tokio::test]
+    async fn host_discovery_refuses_when_the_saved_target_is_not_what_the_screen_showed() {
+        let assessment = assessment_with(TargetKind::Host, "127.0.0.1", true);
+        let error = discover_host(
+            &assessment,
+            &host_request(EnvironmentKind::Development, 0, "10.9.9.9"),
+        )
+        .await
+        .unwrap_err();
+        assert!(error.contains("changed"), "{error}");
     }
 
     #[tokio::test]
     async fn network_discovery_refuses_unconfirmed_unauthorized_and_public_ranges() {
         let good = assessment_with(TargetKind::Network, "192.168.1.0/24", true);
-        let error = discover_network(&good, &network_request(false, 0))
+        let error = discover_network(&good, &network_request(false, 0, "192.168.1.0/24"))
             .await
             .unwrap_err();
         assert!(error.contains("confirm"));
 
         let unauthorized = assessment_with(TargetKind::Network, "192.168.1.0/24", false);
         assert!(
-            discover_network(&unauthorized, &network_request(true, 0))
+            discover_network(&unauthorized, &network_request(true, 0, "192.168.1.0/24"))
                 .await
                 .is_err()
         );
 
         let public = assessment_with(TargetKind::Network, "8.8.8.0/24", true);
         assert!(
-            discover_network(&public, &network_request(true, 0))
+            discover_network(&public, &network_request(true, 0, "8.8.8.0/24"))
                 .await
                 .is_err()
         );
 
         let wrong_kind = assessment_with(TargetKind::Host, "127.0.0.1", true);
         assert!(
-            discover_network(&wrong_kind, &network_request(true, 0))
+            discover_network(&wrong_kind, &network_request(true, 0, "127.0.0.1"))
                 .await
                 .is_err()
         );

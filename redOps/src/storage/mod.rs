@@ -57,7 +57,8 @@ macro_rules! scan_run_json {
                 'service', ",
             service_json!("r.service_name", "r.service_evidence"),
             ",
-                'createdAt', EXTRACT(EPOCH FROM r.created_at)::bigint)"
+                'createdAt', EXTRACT(EPOCH FROM r.created_at)::bigint,
+                'approvedScope', r.approved_scope)"
         )
     };
 }
@@ -77,7 +78,8 @@ macro_rules! discovery_run_json {
                     ) ORDER BY p.port)
                     FROM discovery_port_results p WHERE p.run_id = r.id
                 ), '[]'::jsonb),
-                'createdAt', EXTRACT(EPOCH FROM r.created_at)::bigint)"
+                'createdAt', EXTRACT(EPOCH FROM r.created_at)::bigint,
+                'approvedScope', r.approved_scope)"
         )
     };
 }
@@ -104,7 +106,8 @@ macro_rules! network_run_json {
                     ) ORDER BY h.position)
                     FROM network_hosts h WHERE h.run_id = r.id
                 ), '[]'::jsonb),
-                'createdAt', EXTRACT(EPOCH FROM r.created_at)::bigint)"
+                'createdAt', EXTRACT(EPOCH FROM r.created_at)::bigint,
+                'approvedScope', r.approved_scope)"
         )
     };
 }
@@ -115,6 +118,14 @@ fn label<T: Serialize>(value: &T) -> Result<String, String> {
         Value::String(text) => Ok(text),
         other => Err(format!("Expected a plain label but found {other}")),
     }
+}
+
+/// The approved-scope snapshot as JSON, or SQL NULL when the run has none.
+fn scope_json(scope: &Option<crate::safety::ApprovedScope>) -> Result<Option<Value>, String> {
+    scope
+        .as_ref()
+        .map(|scope| serde_json::to_value(scope).map_err(|error| error.to_string()))
+        .transpose()
 }
 
 fn db_error(error: sqlx::Error) -> String {
@@ -278,8 +289,8 @@ impl Storage {
     pub async fn save_scan_run(&self, run: &ScanRun) -> Result<(), String> {
         sqlx::query(
             "INSERT INTO scan_runs (id, assessment_id, environment, target, port, outcome,
-                                    duration_ms, service_name, service_evidence, created_at)
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, to_timestamp($10::bigint))",
+                                    duration_ms, service_name, service_evidence, created_at, approved_scope)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, to_timestamp($10::bigint), $11)",
         )
         .bind(&run.id)
         .bind(&run.assessment_id)
@@ -295,6 +306,7 @@ impl Storage {
                 .map(|service| service.evidence.as_str()),
         )
         .bind(run.created_at)
+        .bind(scope_json(&run.approved_scope)?)
         .execute(&self.pool)
         .await
         .map_err(db_error)?;
@@ -320,14 +332,15 @@ impl Storage {
         let mut tx = self.pool.begin().await.map_err(db_error)?;
 
         sqlx::query(
-            "INSERT INTO discovery_runs (id, assessment_id, environment, target, created_at)
-             VALUES ($1, $2, $3, $4, to_timestamp($5::bigint))",
+            "INSERT INTO discovery_runs (id, assessment_id, environment, target, created_at, approved_scope)
+             VALUES ($1, $2, $3, $4, to_timestamp($5::bigint), $6)",
         )
         .bind(&run.id)
         .bind(&run.assessment_id)
         .bind(label(&run.environment)?)
         .bind(&run.target)
         .bind(run.created_at)
+        .bind(scope_json(&run.approved_scope)?)
         .execute(&mut *tx)
         .await
         .map_err(db_error)?;
@@ -402,8 +415,8 @@ impl Storage {
 
         sqlx::query(
             "INSERT INTO network_discovery_runs
-                (id, assessment_id, environment, range_cidr, addresses_checked, created_at)
-             VALUES ($1, $2, $3, $4, $5, to_timestamp($6::bigint))",
+                (id, assessment_id, environment, range_cidr, addresses_checked, created_at, approved_scope)
+             VALUES ($1, $2, $3, $4, $5, to_timestamp($6::bigint), $7)",
         )
         .bind(&run.id)
         .bind(&run.assessment_id)
@@ -411,6 +424,7 @@ impl Storage {
         .bind(&run.range)
         .bind(i32::try_from(run.addresses_checked).unwrap_or(i32::MAX))
         .bind(run.created_at)
+        .bind(scope_json(&run.approved_scope)?)
         .execute(&mut *tx)
         .await
         .map_err(db_error)?;
@@ -621,6 +635,7 @@ mod tests {
             duration_ms: 5,
             service: None,
             created_at: 0,
+            approved_scope: None,
         }
     }
 
@@ -637,6 +652,7 @@ mod tests {
                 service: None,
             }],
             created_at: 0,
+            approved_scope: None,
         }
     }
 
@@ -653,6 +669,7 @@ mod tests {
                 results: vec![],
             }],
             created_at: 0,
+            approved_scope: None,
         }
     }
 
@@ -908,7 +925,7 @@ mod tests {
     async fn a_new_database_is_set_up_by_migrations_alone() {
         let db = test_db!();
         let storage = db.storage().await;
-        assert_eq!(applied_versions(&db.url).await, [1, 2]);
+        assert_eq!(applied_versions(&db.url).await, [1, 2, 3]);
         // And it is usable.
         storage
             .save_assessment(&assessment("a1", "One"))
@@ -923,7 +940,7 @@ mod tests {
         db.storage().await;
         db.storage().await;
         db.storage().await;
-        assert_eq!(applied_versions(&db.url).await, [1, 2]);
+        assert_eq!(applied_versions(&db.url).await, [1, 2, 3]);
     }
 
     /// Writes numbered .sql files into a fresh folder and returns a runner for them.
@@ -1028,6 +1045,15 @@ mod tests {
                 },
             ],
             created_at: 1_700_000_000,
+            approved_scope: Some(crate::safety::ApprovedScope {
+                version: 1,
+                scan_kind: crate::safety::ScanKind::NetworkRange,
+                target: "10.0.0.0/30".to_owned(),
+                port: None,
+                addresses: vec!["10.0.0.1".to_owned(), "10.0.0.2".to_owned()],
+                limits: crate::safety::ScanLimits::for_kind(crate::safety::ScanKind::NetworkRange),
+                approved_at: 1_700_000_000,
+            }),
         }
     }
 
@@ -1286,7 +1312,7 @@ mod tests {
 
         let storage = db.storage().await; // runs migration 2
 
-        assert_eq!(applied_versions(&db.url).await, [1, 2]);
+        assert_eq!(applied_versions(&db.url).await, [1, 2, 3]);
 
         let moved = storage.get_assessment("legacy-a1").await.unwrap().unwrap();
         assert_eq!(moved.name, "Saved long ago");

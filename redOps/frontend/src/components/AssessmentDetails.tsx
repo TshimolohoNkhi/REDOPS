@@ -71,6 +71,8 @@ export default function AssessmentDetails({ assessment, onClose, onNetworkScanCo
           assessmentId: assessment.id,
           environment: environment.kind,
           targetIndex,
+          // Rust refuses the scan if the saved target is no longer this one.
+          expectedTarget: targetLabel(target),
         },
       });
       setRuns((current) => [run, ...current]);
@@ -93,7 +95,12 @@ export default function AssessmentDetails({ assessment, onClose, onNetworkScanCo
     try {
       // Rust checks a fixed list of common TCP ports on this saved host only.
       const run = await invoke<HostDiscoveryRun>("discover_host_ports", {
-        request: { assessmentId: assessment.id, environment: environment.kind, targetIndex },
+        request: {
+          assessmentId: assessment.id,
+          environment: environment.kind,
+          targetIndex,
+          expectedTarget: targetLabel(environment.targets[targetIndex]),
+        },
       });
       setDiscoveryRuns((current) => [run, ...current]);
     } catch (cause) {
@@ -123,6 +130,7 @@ export default function AssessmentDetails({ assessment, onClose, onNetworkScanCo
           assessmentId: assessment.id,
           environment: environment.kind,
           targetIndex,
+          expectedTarget: targetLabel(environment.targets[targetIndex]),
           confirmed: true,
         },
       });

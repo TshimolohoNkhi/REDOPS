@@ -93,6 +93,7 @@ pub async fn list_network_discovery_runs(
 
 #[tauri::command]
 // This scans only the small private range saved in the assessment and confirmed on screen.
+// Rust re-checks the saved range, the confirmation, and the limits before connecting.
 pub async fn discover_network_range(
     request: DiscoverNetworkRequest,
     state: State<'_, AppState>,

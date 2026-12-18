@@ -35,6 +35,24 @@ export type ServiceIdentification = {
   evidence: string;
 };
 
+// What was approved for a run: the saved target, the exact addresses it could
+// connect to, and the limits that applied. Runs saved earlier have none.
+export type ApprovedScope = {
+  version: number;
+  scanKind: "singlePort" | "hostPorts" | "networkRange";
+  target: string;
+  port: number | null;
+  addresses: string[];
+  limits: {
+    maxAddresses: number;
+    maxRequests: number;
+    maxParallel: number;
+    connectTimeoutMs: number;
+    maxRunSeconds: number;
+  };
+  approvedAt: number;
+};
+
 export type ScanRun = {
   id: string;
   assessmentId: string;
@@ -44,7 +62,7 @@ export type ScanRun = {
   outcome: "open" | "closed" | "timedOut" | "unreachable";
   durationMs: number;
   service: ServiceIdentification | null;
-  createdAt: number;
+  createdAt: number;  approvedScope?: ApprovedScope | null;
 };
 
 export type DiscoveredPort = {
@@ -60,7 +78,7 @@ export type HostDiscoveryRun = {
   environment: EnvironmentKind;
   target: string;
   results: DiscoveredPort[];
-  createdAt: number;
+  createdAt: number;  approvedScope?: ApprovedScope | null;
 };
 
 export type DiscoveredHost = {
@@ -76,7 +94,7 @@ export type NetworkDiscoveryRun = {
   range: string;
   addressesChecked: number;
   hosts: DiscoveredHost[];
-  createdAt: number;
+  createdAt: number;  approvedScope?: ApprovedScope | null;
 };
 
 export const environmentLabel: Record<EnvironmentKind, string> = {
