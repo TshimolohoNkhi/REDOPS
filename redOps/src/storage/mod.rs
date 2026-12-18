@@ -1016,6 +1016,35 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
+    async fn every_table_has_row_level_security_and_redops_still_works() {
+        let db = test_db!();
+        let storage = db.storage().await;
+        use sqlx::Connection;
+        let mut connection = sqlx::PgConnection::connect(&db.url).await.unwrap();
+        let open_tables: Vec<String> = sqlx::query_scalar(
+            "SELECT tablename::text FROM pg_tables
+             WHERE schemaname = 'public' AND NOT rowsecurity ORDER BY 1",
+        )
+        .fetch_all(&mut connection)
+        .await
+        .unwrap();
+        // A migration that adds a table must also enable row-level security on it.
+        assert!(
+            open_tables.is_empty(),
+            "tables without row-level security: {open_tables:?}"
+        );
+
+        // redOps connects as the owner, which row-level security does not restrict.
+        storage
+            .save_assessment(&assessment("a1", "One"))
+            .await
+            .unwrap();
+        assert_eq!(storage.list_assessments().await.unwrap().len(), 1);
+        storage.save_scan_job(&job("j1", "a1")).await.unwrap();
+        assert_eq!(storage.list_scan_jobs("a1").await.unwrap().len(), 1);
+    }
+
+    #[tokio::test]
     async fn connecting_again_keeps_existing_data() {
         let db = test_db!();
         db.storage()
@@ -1219,7 +1248,7 @@ pub(crate) mod tests {
     async fn a_new_database_is_set_up_by_migrations_alone() {
         let db = test_db!();
         let storage = db.storage().await;
-        assert_eq!(applied_versions(&db.url).await, [1, 2, 3, 4, 5]);
+        assert_eq!(applied_versions(&db.url).await, [1, 2, 3, 4, 5, 6]);
         // And it is usable.
         storage
             .save_assessment(&assessment("a1", "One"))
@@ -1234,7 +1263,7 @@ pub(crate) mod tests {
         db.storage().await;
         db.storage().await;
         db.storage().await;
-        assert_eq!(applied_versions(&db.url).await, [1, 2, 3, 4, 5]);
+        assert_eq!(applied_versions(&db.url).await, [1, 2, 3, 4, 5, 6]);
     }
 
     /// Writes numbered .sql files into a fresh folder and returns a runner for them.
@@ -1606,7 +1635,7 @@ pub(crate) mod tests {
 
         let storage = db.storage().await; // runs migration 2
 
-        assert_eq!(applied_versions(&db.url).await, [1, 2, 3, 4, 5]);
+        assert_eq!(applied_versions(&db.url).await, [1, 2, 3, 4, 5, 6]);
 
         let moved = storage.get_assessment("legacy-a1").await.unwrap().unwrap();
         assert_eq!(moved.name, "Saved long ago");
