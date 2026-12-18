@@ -14,9 +14,57 @@ npm install
 npm run tauri dev
 ```
 
-The PostgreSQL database must already exist. The app creates its assessment, port-check, host-discovery, and network-discovery history tables when it connects.
+The PostgreSQL database must already exist. The app creates and updates its tables with migrations when it connects (see below).
 
 Build a distributable app with `npm run tauri build`.
+
+## Run the tests
+
+```sh
+cd redOps
+npm install
+npm test                 # screen and helper tests (no database needed)
+npm run typecheck        # TypeScript check
+cargo test               # Rust tests; database tests are skipped without the next line
+TEST_DATABASE_URL=postgres://you@127.0.0.1:5432/postgres cargo test
+```
+
+`TEST_DATABASE_URL` must be a login that can create databases on a PostgreSQL server you are happy to run tests on, such as one on your own computer. Each database test creates its own empty database named `redops_test_<random>` and deletes it afterwards. The tests never read `DATABASE_URL`, so your real assessment data is not touched. Do not point `TEST_DATABASE_URL` at a server that holds real data.
+
+The same checks run on GitHub for every pull request (`.github/workflows/ci.yml`): formatting (`cargo fmt --check`), Clippy, Rust tests against a fresh PostgreSQL, TypeScript, frontend tests, a secret scan, and dependency audits (`npm audit`, `cargo audit`). To repeat them locally, run the commands above plus `cargo fmt --check` and `cargo clippy --all-targets -- -D warnings`.
+
+## Database updates (migrations)
+
+redOps changes its database with numbered SQL files in `redOps/migrations/`. When the app starts it runs every file the database has not run yet, in order, and records each one in a table called `_sqlx_migrations`. If an update fails, redOps stops with an error instead of starting; the failed update is rolled back, so it leaves nothing half-done.
+
+Rules for contributors:
+- To change the database, add a new file such as `0002_describe_the_change.sql`. Never edit a file that has already shipped; redOps detects the change and refuses to start.
+- Test both a new database and an upgrade (see the migration tests in `src/storage/mod.rs`).
+
+### How the data is stored
+
+```
+assessments ─┬─ assessment_environments ── assessment_targets
+             ├─ scan_runs
+             ├─ discovery_runs ── discovery_port_results
+             └─ network_discovery_runs ── network_hosts ── network_host_ports
+```
+
+Every arrow is a database-enforced link: a result cannot point at a missing assessment or run, and deleting an assessment deletes everything beneath it. A scan and all of its hosts and ports are saved in one transaction, so a failed save never leaves a half-saved run. Migration `0002` moved the earlier one-JSON-blob-per-record tables into this layout and checks that every row count matches, or it changes nothing. The old tables remain as `legacy_*` so the original data stays recoverable; a later migration can drop them.
+
+Before upgrading a database that holds real assessments, take a backup:
+
+```sh
+pg_dump --format=custom --file=redops-backup.dump "$DATABASE_URL"
+```
+
+To recover, create an empty database and restore into it, then point `DATABASE_URL` at it:
+
+```sh
+createdb redops_restored
+pg_restore --dbname=redops_restored redops-backup.dump
+```
+
 
 The React frontend lives in `redOps/frontend/`; Rust backend modules live in `redOps/src/`. In the Tauri desktop app, the assessment form calls Rust to create and list drafts. Assessments and scan results are saved in PostgreSQL. When opened in a regular browser, the interface uses demo records instead.
 

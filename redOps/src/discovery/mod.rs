@@ -505,7 +505,7 @@ async fn identify_dns(host: &str, timeout_length: Duration) -> Option<ServiceIde
         return None;
     }
     let response = read_at_least(&stream, 14, 514, timeout_length).await?;
-    if response.get(2..4)? != &[0x52, 0x4f] || response[4] & 0x80 == 0 {
+    if response.get(2..4)? != [0x52, 0x4f] || response[4] & 0x80 == 0 {
         return None;
     }
     Some(ServiceIdentification {
@@ -625,4 +625,313 @@ async fn run_network_probes(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::core::{
+        AssessmentEnvironment, AssessmentStatus, AssessmentTarget, ScanProfile, ScanTrigger,
+    };
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
+
+    // ---------- host name checks ----------
+
+    #[test]
+    fn accepts_valid_host_names_and_ip_addresses() {
+        for host in ["example.com", "my-host", "10.0.0.5", "::1", "a.b.c.d"] {
+            assert!(
+                validate_host_name(host).is_ok(),
+                "{host} should be accepted"
+            );
+        }
+    }
+
+    #[test]
+    fn rejects_urls_paths_and_malformed_host_names() {
+        let too_long_label = "a".repeat(64);
+        let too_long_name = format!("{}.com", "a".repeat(250));
+        for host in [
+            "",
+            "http://example.com",
+            "example.com/path",
+            "user@example.com",
+            "has space.com",
+            "-leading.com",
+            "trailing-.com",
+            "double..dot",
+            "under_score.com",
+            too_long_label.as_str(),
+            too_long_name.as_str(),
+        ] {
+            assert!(
+                validate_host_name(host).is_err(),
+                "{host:?} should be rejected"
+            );
+        }
+    }
+
+    // ---------- private range checks ----------
+
+    #[test]
+    fn accepts_small_private_ranges() {
+        let range = parse_private_range("192.168.1.0/24").unwrap();
+        assert_eq!(range.count, 254);
+        assert_eq!(
+            std::net::Ipv4Addr::from(range.first).to_string(),
+            "192.168.1.1"
+        );
+        assert_eq!(
+            std::net::Ipv4Addr::from(range.last).to_string(),
+            "192.168.1.254"
+        );
+
+        assert_eq!(parse_private_range("10.0.0.0/30").unwrap().count, 2);
+        assert!(parse_private_range("172.16.0.0/24").is_ok());
+        assert!(parse_private_range("172.31.255.0/24").is_ok());
+    }
+
+    #[test]
+    fn rejects_public_oversized_and_malformed_ranges() {
+        for value in [
+            "8.8.8.0/24",      // public internet
+            "172.15.0.0/24",   // just below the private block
+            "172.32.0.0/24",   // just above the private block
+            "192.168.0.0/16",  // too big
+            "192.168.1.0/31",  // too small
+            "192.168.1.5/24",  // not the network address
+            "192.168.1.0",     // no prefix
+            "192.168.1.0/abc", // prefix not a number
+            "not-an-ip/24",    // not IPv4
+            "::1/24",          // IPv6
+            "",
+        ] {
+            assert!(
+                parse_private_range(value).is_err(),
+                "{value:?} should be rejected"
+            );
+        }
+    }
+
+    #[test]
+    fn private_address_boundaries() {
+        use std::net::Ipv4Addr;
+        assert!(is_private_ipv4(Ipv4Addr::new(10, 1, 2, 3)));
+        assert!(is_private_ipv4(Ipv4Addr::new(172, 16, 0, 1)));
+        assert!(is_private_ipv4(Ipv4Addr::new(172, 31, 0, 1)));
+        assert!(is_private_ipv4(Ipv4Addr::new(192, 168, 0, 1)));
+        assert!(!is_private_ipv4(Ipv4Addr::new(172, 15, 0, 1)));
+        assert!(!is_private_ipv4(Ipv4Addr::new(172, 32, 0, 1)));
+        assert!(!is_private_ipv4(Ipv4Addr::new(192, 169, 0, 1)));
+        assert!(!is_private_ipv4(Ipv4Addr::new(8, 8, 8, 8)));
+    }
+
+    // ---------- evidence text ----------
+
+    #[test]
+    fn safe_excerpt_removes_control_characters_and_limits_length() {
+        assert_eq!(
+            safe_excerpt("SSH-2.0\r\n\x1b[31mOpenSSH"),
+            "SSH-2.0[31mOpenSSH"
+        );
+        assert_eq!(safe_excerpt(&"x".repeat(500)).chars().count(), 120);
+    }
+
+    // ---------- older saved results ----------
+
+    #[test]
+    fn reads_older_saved_ports_without_a_service_field() {
+        let old = r#"{"port":80,"outcome":"open","durationMs":12}"#;
+        let port: DiscoveredPort = serde_json::from_str(old).unwrap();
+        assert_eq!(port.port, 80);
+        assert!(matches!(port.outcome, PortOutcome::Open));
+        assert!(port.service.is_none());
+    }
+
+    #[test]
+    fn reads_newer_saved_ports_with_a_service_field() {
+        let new = r#"{"port":22,"outcome":"open","durationMs":3,
+            "service":{"name":"SSH","evidence":"Server greeting: SSH-2.0"}}"#;
+        let port: DiscoveredPort = serde_json::from_str(new).unwrap();
+        assert_eq!(port.service.unwrap().name, "SSH");
+    }
+
+    // ---------- refusals before any network traffic ----------
+
+    fn assessment_with(kind: TargetKind, address: &str, authorized: bool) -> Assessment {
+        Assessment {
+            id: "a1".to_owned(),
+            name: "Test".to_owned(),
+            environments: vec![AssessmentEnvironment {
+                kind: EnvironmentKind::Development,
+                targets: vec![AssessmentTarget {
+                    kind,
+                    address: address.to_owned(),
+                    port: None,
+                }],
+                trigger: ScanTrigger::Manual,
+                profile: ScanProfile::Focused,
+            }],
+            status: AssessmentStatus::Draft,
+            authorization_confirmed: authorized,
+        }
+    }
+
+    fn host_request(environment: EnvironmentKind, target_index: usize) -> DiscoverHostRequest {
+        DiscoverHostRequest {
+            assessment_id: "a1".to_owned(),
+            environment,
+            target_index,
+        }
+    }
+
+    fn network_request(confirmed: bool, target_index: usize) -> DiscoverNetworkRequest {
+        DiscoverNetworkRequest {
+            assessment_id: "a1".to_owned(),
+            environment: EnvironmentKind::Development,
+            target_index,
+            confirmed,
+        }
+    }
+
+    #[tokio::test]
+    async fn host_discovery_refuses_without_authorization() {
+        let assessment = assessment_with(TargetKind::Host, "127.0.0.1", false);
+        let error = discover_host(&assessment, &host_request(EnvironmentKind::Development, 0))
+            .await
+            .unwrap_err();
+        assert!(error.contains("authorization"));
+    }
+
+    #[tokio::test]
+    async fn host_discovery_refuses_unknown_environment_target_and_wrong_kind() {
+        let assessment = assessment_with(TargetKind::Host, "127.0.0.1", true);
+        assert!(
+            discover_host(&assessment, &host_request(EnvironmentKind::Staging, 0))
+                .await
+                .is_err()
+        );
+        assert!(
+            discover_host(&assessment, &host_request(EnvironmentKind::Development, 5))
+                .await
+                .is_err()
+        );
+
+        let network = assessment_with(TargetKind::Network, "192.168.1.0/24", true);
+        assert!(
+            discover_host(&network, &host_request(EnvironmentKind::Development, 0))
+                .await
+                .is_err()
+        );
+    }
+
+    #[tokio::test]
+    async fn host_discovery_refuses_a_malformed_host_name() {
+        let assessment = assessment_with(TargetKind::Host, "http://example.com/x", true);
+        assert!(
+            discover_host(&assessment, &host_request(EnvironmentKind::Development, 0))
+                .await
+                .is_err()
+        );
+    }
+
+    #[tokio::test]
+    async fn network_discovery_refuses_unconfirmed_unauthorized_and_public_ranges() {
+        let good = assessment_with(TargetKind::Network, "192.168.1.0/24", true);
+        let error = discover_network(&good, &network_request(false, 0))
+            .await
+            .unwrap_err();
+        assert!(error.contains("confirm"));
+
+        let unauthorized = assessment_with(TargetKind::Network, "192.168.1.0/24", false);
+        assert!(
+            discover_network(&unauthorized, &network_request(true, 0))
+                .await
+                .is_err()
+        );
+
+        let public = assessment_with(TargetKind::Network, "8.8.8.0/24", true);
+        assert!(
+            discover_network(&public, &network_request(true, 0))
+                .await
+                .is_err()
+        );
+
+        let wrong_kind = assessment_with(TargetKind::Host, "127.0.0.1", true);
+        assert!(
+            discover_network(&wrong_kind, &network_request(true, 0))
+                .await
+                .is_err()
+        );
+    }
+
+    // ---------- real connections to a fake server on this computer only ----------
+
+    #[tokio::test]
+    async fn open_port_is_reported_open() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let result =
+            check_port_with_timeout("127.0.0.1".to_owned(), port, Duration::from_secs(2)).await;
+        assert!(matches!(result.outcome, PortOutcome::Open));
+        assert_eq!(result.port, port);
+        // An ephemeral port has no known protocol, so no service is guessed.
+        assert!(result.service.is_none());
+    }
+
+    #[tokio::test]
+    async fn closed_port_is_reported_closed() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        drop(listener); // nothing is listening any more
+        let result =
+            check_port_with_timeout("127.0.0.1".to_owned(), port, Duration::from_secs(2)).await;
+        assert!(matches!(result.outcome, PortOutcome::Closed));
+        assert!(result.service.is_none());
+    }
+
+    /// Starts a one-shot fake server that sends `reply` after receiving a request.
+    async fn fake_server(reply: &'static [u8]) -> u16 {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            if let Ok((mut socket, _)) = listener.accept().await {
+                let mut buffer = [0u8; 512];
+                let _ = socket.read(&mut buffer).await;
+                let _ = socket.write_all(reply).await;
+            }
+        });
+        port
+    }
+
+    #[tokio::test]
+    async fn recognises_an_http_server_and_records_its_evidence() {
+        let port = fake_server(b"HTTP/1.0 200 OK\r\nServer: TestServer/1.0\r\n\r\n").await;
+        let service = identify_http("127.0.0.1", port, Duration::from_secs(2))
+            .await
+            .expect("should recognise HTTP");
+        assert_eq!(service.name, "HTTP");
+        assert!(service.evidence.contains("200 OK"));
+        assert!(service.evidence.contains("TestServer/1.0"));
+    }
+
+    #[tokio::test]
+    async fn does_not_call_a_non_http_server_http() {
+        let port = fake_server(b"220 hello this is not a web server\r\n").await;
+        assert!(
+            identify_http("127.0.0.1", port, Duration::from_secs(2))
+                .await
+                .is_none()
+        );
+    }
+
+    #[tokio::test]
+    async fn unknown_ports_are_not_guessed() {
+        assert!(
+            identify_service("127.0.0.1", 9, Duration::from_millis(200))
+                .await
+                .is_none()
+        );
+    }
 }
