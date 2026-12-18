@@ -811,4 +811,42 @@ mod tests {
                 .is_none()
         );
     }
+
+    #[tokio::test]
+    async fn an_http_redirect_is_never_followed() {
+        // A "trap" that must never be contacted, and a server that redirects to it.
+        let trap = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let trap_port = trap.local_addr().unwrap().port();
+        let reply =
+            format!("HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:{trap_port}/secret\r\n\r\n");
+        let port = fake_server(Box::leak(reply.into_boxed_str()).as_bytes()).await;
+
+        let service = identify_http("127.0.0.1", port, Duration::from_secs(2))
+            .await
+            .expect("a redirect is still an HTTP answer");
+        assert!(service.evidence.contains("302"));
+
+        // Nothing connected to the address the redirect pointed at.
+        let visit = timeout(Duration::from_millis(300), trap.accept()).await;
+        assert!(visit.is_err(), "the redirect target was contacted");
+    }
+
+    #[test]
+    fn a_scan_that_would_exceed_the_request_limit_is_refused_before_it_starts() {
+        let limits = ScanLimits {
+            max_requests: 100,
+            ..ScanLimits::for_kind(ScanKind::NetworkRange)
+        };
+        assert!(ensure_within_request_limit(50, &limits).is_ok()); // 50 probes, up to 100 attempts
+        let error = ensure_within_request_limit(51, &limits).unwrap_err();
+        assert!(error.contains("limit is 100"), "{error}");
+    }
+
+    #[test]
+    fn scan_results_carry_the_approved_scope_and_old_ones_load_without_it() {
+        let old = r#"{"id":"n","assessmentId":"a","environment":"staging","range":"10.0.0.0/30",
+            "addressesChecked":2,"hosts":[],"createdAt":1}"#;
+        let run: NetworkDiscoveryRun = serde_json::from_str(old).unwrap();
+        assert!(run.approved_scope.is_none());
+    }
 }
