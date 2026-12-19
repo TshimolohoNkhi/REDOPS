@@ -7,6 +7,8 @@ use std::{
 use serde::{Deserialize, Serialize};
 use tokio::time::timeout;
 
+mod special_addresses;
+
 use crate::core::{
     Assessment, AssessmentTarget, CreateAssessmentRequest, EnvironmentKind, TargetKind,
 };
@@ -401,20 +403,20 @@ pub fn validate_host_name(host: &str) -> Result<(), String> {
 }
 
 /// Addresses that are never scanned, even if a host name points at them.
-/// Cloud "metadata" services live on 169.254.169.254, a common abuse target.
+///
+/// The ranges come from IANA's official special-purpose address registries, and the
+/// decision about each one is written down in `special_addresses.rs`. Multicast is
+/// checked here by the standard library (IANA lists it in separate registries).
 pub fn forbidden_reason(address: IpAddr) -> Option<&'static str> {
+    // An IPv4 address written as IPv6 (::ffff:a.b.c.d) is checked as the IPv4 address it is.
     let address = match address {
         IpAddr::V6(v6) => v6.to_ipv4_mapped().map_or(IpAddr::V6(v6), IpAddr::V4),
         other => other,
     };
-    match address {
-        _ if address.is_unspecified() => Some("an unspecified address"),
-        _ if address.is_multicast() => Some("a multicast address"),
-        IpAddr::V4(v4) if v4.is_broadcast() => Some("the broadcast address"),
-        IpAddr::V4(v4) if v4.is_link_local() => Some("a link-local address"),
-        IpAddr::V6(v6) if v6.is_unicast_link_local() => Some("a link-local address"),
-        _ => None,
+    if address.is_multicast() {
+        return Some("a multicast address");
     }
+    special_addresses::block_reason(address)
 }
 
 /// Looks up a host name once, up front. The scan then connects to these exact
@@ -943,6 +945,8 @@ mod tests {
             "169.254.169.254",        // cloud metadata service
             "fe80::1",                // IPv6 link-local
             "::ffff:169.254.169.254", // the same metadata address written as IPv6
+            "2001:db8::1",            // documentation range, never a real host
+            "100.100.100.200",        // Alibaba cloud metadata
         ] {
             assert!(
                 forbidden_reason(ip(text)).is_some(),
@@ -959,7 +963,7 @@ mod tests {
             "10.0.0.1",
             "192.168.1.1",
             "8.8.8.8",
-            "2001:db8::1",
+            "2606:4700:4700::1111",
         ] {
             assert!(
                 forbidden_reason(ip(text)).is_none(),

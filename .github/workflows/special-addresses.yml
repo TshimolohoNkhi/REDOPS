@@ -1,0 +1,42 @@
+name: IANA address registry check
+
+# redOps blocks scans of certain special-purpose addresses, using a saved copy of
+# IANA's official registries (redOps/data/iana-special-purpose.json). This job
+# compares that copy with IANA's live registries once a week. If IANA has changed,
+# the job fails, which shows a red cross and sends a notification. It changes nothing
+# by itself: a person refreshes the data and decides about any new range.
+# See docs/adr/0005-never-scanned-addresses.md.
+
+on:
+  schedule:
+    # Mondays at 05:23 UTC (not on the hour, when GitHub is busiest).
+    - cron: "23 5 * * 1"
+  # Adds a "Run workflow" button on the Actions tab, to check at any time.
+  workflow_dispatch:
+
+# The job only needs to read the code. It never gets write access.
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Saved copy matches IANA
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    defaults:
+      run:
+        working-directory: redOps
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: redOps/package-lock.json
+
+      # No install scripts: the check only needs the XML reader.
+      - run: npm ci --ignore-scripts
+
+      - name: Compare the saved copy with IANA
+        run: npm run check:special-addresses

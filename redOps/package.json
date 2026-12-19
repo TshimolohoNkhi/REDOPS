@@ -7,8 +7,10 @@
     "dev": "vite --host 127.0.0.1 --port 1420 --strictPort",
     "build": "vite build",
     "tauri": "tauri",
-    "test": "vitest run",
-    "typecheck": "tsc --noEmit"
+    "test": "vitest run && node --test scripts/update-special-addresses.test.mjs",
+    "typecheck": "tsc --noEmit",
+    "update:special-addresses": "node scripts/update-special-addresses.mjs",
+    "check:special-addresses": "node scripts/update-special-addresses.mjs --check"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.0.0",
@@ -26,6 +28,7 @@
     "@types/react-dom": "^19.0.0",
     "@vitejs/plugin-react": "^4.3.4",
     "jsdom": "^29.1.1",
+    "saxes": "6.0.0",
     "tailwindcss": "^4.0.0",
     "typescript": "^5.7.0",
     "vite": "^6.0.0",
