@@ -170,7 +170,7 @@ describe("how a scan ended", () => {
 describe("starting a scan", () => {
   it("starts it in the background and shows it running at once", async () => {
     let current: ScanJob[] = [];
-    backend(() => current, { discover_host_ports: job({ progressDone: 0, progressTotal: 0 }) });
+    backend(() => current, { discover_host_ports: { status: "started", job: job({ progressDone: 0, progressTotal: 0 }) } });
     render(<AssessmentDetails assessment={assessment} onClose={() => {}} />);
     const start = await screen.findByRole("button", { name: /Find open ports/ });
 
@@ -200,5 +200,72 @@ describe("starting a scan", () => {
     render(<AssessmentDetails assessment={assessment} onClose={() => {}} />);
     const section = (await screen.findByText("Scan activity")).closest("section")!;
     expect(within(section).getByText(/will be listed here/)).toBeInTheDocument();
+  });
+});
+
+describe("a host on a cloud or CDN network", () => {
+  const cdnNotice = { status: "needsHostingConfirmation", target: "host.local", notices: [{ provider: "Cloudflare", kind: "cdn", addresses: ["104.16.0.1"] }] };
+  const cloudNotice = { status: "needsHostingConfirmation", target: "host.local", notices: [{ provider: "Amazon Web Services", kind: "cloud", addresses: ["3.4.12.4"] }] };
+  const startedOutcome = { status: "started", job: job({ progressDone: 0, progressTotal: 0 }) };
+
+  // First answer: ask. Once the request carries hostingConfirmed, answer: started.
+  function askThenStart(first: unknown) {
+    tauri.invoke.mockImplementation(async (command: string, args?: { request?: { hostingConfirmed?: boolean } }) => {
+      if (command === "discover_host_ports") return args?.request?.hostingConfirmed ? startedOutcome : first;
+      return command.startsWith("list_") ? [] : undefined;
+    });
+  }
+
+  it("asks before scanning, and names the provider and the addresses", async () => {
+    askThenStart(cdnNotice);
+    render(<AssessmentDetails assessment={assessment} onClose={() => {}} />);
+    await userEvent.click(await screen.findByRole("button", { name: /Find open ports/ }));
+
+    const dialog = await screen.findByRole("dialog", { name: /This host is on Cloudflare/ });
+    expect(within(dialog).getByText("104.16.0.1")).toBeInTheDocument();
+    expect(within(dialog).getByText(/content delivery network/)).toBeInTheDocument();
+    expect(within(dialog).getByText(/Nothing has been scanned yet/)).toBeInTheDocument();
+    expect(calls("discover_host_ports")).toHaveLength(1);
+    expect(screen.queryByText("Running")).not.toBeInTheDocument();
+  });
+
+  it("uses cloud wording, not CDN wording, for a cloud provider", async () => {
+    askThenStart(cloudNotice);
+    render(<AssessmentDetails assessment={assessment} onClose={() => {}} />);
+    await userEvent.click(await screen.findByRole("button", { name: /Find open ports/ }));
+    const dialog = await screen.findByRole("dialog", { name: /Amazon Web Services/ });
+    expect(within(dialog).getByText(/rented from a cloud provider/)).toBeInTheDocument();
+    expect(within(dialog).queryByText(/content delivery network/)).not.toBeInTheDocument();
+  });
+
+  it("starts the same scan, marked as confirmed, only when the user says it is theirs", async () => {
+    askThenStart(cloudNotice);
+    render(<AssessmentDetails assessment={assessment} onClose={() => {}} />);
+    await userEvent.click(await screen.findByRole("button", { name: /Find open ports/ }));
+    await userEvent.click(await screen.findByRole("button", { name: /It is mine/ }));
+
+    await waitFor(() => expect(calls("discover_host_ports")).toHaveLength(2));
+    expect(calls("discover_host_ports")[1][1]).toEqual({
+      request: { assessmentId: "a1", environment: "development", targetIndex: 0, expectedTarget: "host.local", hostingConfirmed: true },
+    });
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: /Amazon Web Services/ })).not.toBeInTheDocument());
+  });
+
+  it("sends nothing more when the user cancels", async () => {
+    askThenStart(cdnNotice);
+    render(<AssessmentDetails assessment={assessment} onClose={() => {}} />);
+    await userEvent.click(await screen.findByRole("button", { name: /Find open ports/ }));
+    await userEvent.click(within(await screen.findByRole("dialog", { name: /Cloudflare/ })).getByRole("button", { name: "Cancel" }));
+
+    expect(screen.queryByRole("dialog", { name: /Cloudflare/ })).not.toBeInTheDocument();
+    expect(calls("discover_host_ports")).toHaveLength(1);
+  });
+
+  it("never marks the first request as confirmed", async () => {
+    askThenStart(cdnNotice);
+    render(<AssessmentDetails assessment={assessment} onClose={() => {}} />);
+    await userEvent.click(await screen.findByRole("button", { name: /Find open ports/ }));
+    await screen.findByRole("dialog", { name: /Cloudflare/ });
+    expect(calls("discover_host_ports")[0][1].request).not.toHaveProperty("hostingConfirmed");
   });
 });

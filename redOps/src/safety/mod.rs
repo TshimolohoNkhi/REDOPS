@@ -7,7 +7,11 @@ use std::{
 use serde::{Deserialize, Serialize};
 use tokio::time::timeout;
 
+mod cidr;
+mod cloud_ranges;
 mod special_addresses;
+
+pub use cloud_ranges::{HostingKind, HostingNotice, hosting_notices};
 
 use crate::core::{
     Assessment, AssessmentTarget, CreateAssessmentRequest, EnvironmentKind, TargetKind,
@@ -246,11 +250,23 @@ pub struct ApprovedScope {
     pub addresses: Vec<String>,
     pub limits: ScanLimits,
     pub approved_at: i64,
+    /// Cloud or CDN providers whose networks these addresses belong to, if any. Runs
+    /// saved before this field existed have none.
+    #[serde(default)]
+    pub hosting_providers: Vec<String>,
 }
 
 impl ApprovedScan {
     /// Builds the saved record once the exact addresses are known.
     pub fn scope(&self, addresses: Vec<String>) -> ApprovedScope {
+        let parsed: Vec<IpAddr> = addresses
+            .iter()
+            .filter_map(|address| address.parse().ok())
+            .collect();
+        let hosting_providers = hosting_notices(&parsed)
+            .into_iter()
+            .map(|notice| notice.provider)
+            .collect();
         ApprovedScope {
             version: 1,
             scan_kind: self.kind,
@@ -262,6 +278,7 @@ impl ApprovedScan {
                 .duration_since(UNIX_EPOCH)
                 .unwrap_or_default()
                 .as_secs() as i64,
+            hosting_providers,
         }
     }
 
@@ -409,10 +426,7 @@ pub fn validate_host_name(host: &str) -> Result<(), String> {
 /// checked here by the standard library (IANA lists it in separate registries).
 pub fn forbidden_reason(address: IpAddr) -> Option<&'static str> {
     // An IPv4 address written as IPv6 (::ffff:a.b.c.d) is checked as the IPv4 address it is.
-    let address = match address {
-        IpAddr::V6(v6) => v6.to_ipv4_mapped().map_or(IpAddr::V6(v6), IpAddr::V4),
-        other => other,
-    };
+    let address = cidr::unwrap_mapped(address);
     if address.is_multicast() {
         return Some("a multicast address");
     }
@@ -1096,5 +1110,42 @@ mod tests {
         })
         .await;
         assert!(result.unwrap_err().contains("stopped after 2 seconds"));
+    }
+
+    // ---------- the cloud provider is recorded with the approved scope ----------
+
+    #[test]
+    fn the_approved_scope_records_which_cloud_or_cdn_the_addresses_belong_to() {
+        let a = assessment_with(target(TargetKind::Host, "104.16.0.1", None), true);
+        let approved = ask(&a, ScanKind::HostPorts, 0, "104.16.0.1", false).unwrap();
+        assert_eq!(
+            approved
+                .scope(vec!["104.16.0.1".to_owned()])
+                .hosting_providers,
+            ["Cloudflare"]
+        );
+        // Your own machine records no provider.
+        assert!(
+            approved
+                .scope(vec!["127.0.0.1".to_owned()])
+                .hosting_providers
+                .is_empty()
+        );
+        // Something that is not an address is ignored rather than breaking the record.
+        assert!(
+            approved
+                .scope(vec!["not an address".to_owned()])
+                .hosting_providers
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn a_scope_saved_before_providers_were_recorded_still_loads() {
+        let old = r#"{"version":1,"scanKind":"hostPorts","target":"h","port":null,"addresses":["10.0.0.1"],
+            "limits":{"maxAddresses":1,"maxRequests":26,"maxParallel":4,"connectTimeoutMs":1200,"maxRunSeconds":60},
+            "approvedAt":1}"#;
+        let scope: ApprovedScope = serde_json::from_str(old).unwrap();
+        assert!(scope.hosting_providers.is_empty());
     }
 }

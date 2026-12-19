@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { Activity, Clock3, Play, Radar, ShieldCheck, X } from "lucide-react";
-import type { Assessment, AssessmentEnvironment, AssessmentTarget, HostDiscoveryRun, NetworkDiscoveryRun, ScanJob, ScanRun } from "../types";
+import type { Assessment, AssessmentEnvironment, AssessmentTarget, HostDiscoveryRun, NetworkDiscoveryRun, HostingNotice, ScanJob, ScanRun, StartOutcome } from "../types";
 import { environmentLabel, jobIsActive, potentialPlaintextService, serviceLabel, targetLabel, triggerLabel } from "../types";
 import { PartialBadge, ScanActivity, ScanProgress } from "./ScanProgress";
 
@@ -37,6 +37,14 @@ export default function AssessmentDetails({ assessment, onClose, onNetworkScanCo
   const [error, setError] = useState("");
   const [rangeToConfirm, setRangeToConfirm] = useState<{ environment: AssessmentEnvironment; targetIndex: number } | null>(null);
   const [rangePermissionConfirmed, setRangePermissionConfirmed] = useState(false);
+  // A host scan paused because the host is on a cloud or CDN network; waits for the user's answer.
+  const [hostingToConfirm, setHostingToConfirm] = useState<{
+    command: string;
+    request: Record<string, unknown>;
+    notInApp: string;
+    target: string;
+    notices: HostingNotice[];
+  } | null>(null);
 
   const jobsById = Object.fromEntries(jobs.map((job) => [job.id, job]));
   const anyActive = jobs.some(jobIsActive);
@@ -96,11 +104,25 @@ export default function AssessmentDetails({ assessment, onClose, onNetworkScanCo
     }
     setError("");
     try {
-      const job = await invoke<ScanJob>(command, { request });
+      const outcome = await invoke<StartOutcome>(command, { request });
+      if (outcome.status === "needsHostingConfirmation") {
+        // Nothing has been scanned. Ask first; the scan is sent again only if the user agrees.
+        setHostingToConfirm({ command, request, notInApp, target: outcome.target, notices: outcome.notices });
+        return;
+      }
+      const job = outcome.job;
       setJobs((current) => [job, ...current.filter((other) => other.id !== job.id)]);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));
     }
+  }
+
+  async function confirmHosting() {
+    if (!hostingToConfirm) return;
+    const { command, request, notInApp } = hostingToConfirm;
+    setHostingToConfirm(null);
+    // Rust still runs every other check; this only answers its one question.
+    await startScan(command, { ...request, hostingConfirmed: true }, notInApp);
   }
 
   async function controlScan(command: "pause_scan" | "resume_scan" | "cancel_scan", job: ScanJob) {
@@ -275,6 +297,26 @@ export default function AssessmentDetails({ assessment, onClose, onNetworkScanCo
           <p className="flex items-center gap-2 border-t border-white/[0.06] pt-4 text-[10px] text-zinc-600"><ShieldCheck size={13} className="text-emerald-700" /> {isTauri() ? "Results are stored in your PostgreSQL database." : "Browser preview results are not saved to PostgreSQL."}</p>
         </div>
       </section>
+      {hostingToConfirm && (() => {
+        const cdnOnly = hostingToConfirm.notices.every((notice) => notice.kind === "cdn");
+        return <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/85 p-4 backdrop-blur-sm">
+          <section role="dialog" aria-modal="true" aria-labelledby="hosting-confirm-title" className="w-full max-w-[440px] rounded-2xl border border-white/10 bg-[#141416] p-5 shadow-2xl">
+            <p className="text-[10px] font-semibold uppercase tracking-[.18em] text-amber-300">Shared network</p>
+            <h3 id="hosting-confirm-title" className="mt-2 text-lg font-semibold text-white">This host is on {hostingToConfirm.notices.map((notice) => notice.provider).join(" and ")}</h3>
+            <p className="mt-2 text-xs leading-relaxed text-zinc-400">Host: <code className="text-zinc-200">{hostingToConfirm.target}</code></p>
+            <ul className="mt-2 space-y-1 text-xs text-zinc-300">
+              {hostingToConfirm.notices.map((notice) => <li key={notice.provider}><span className="font-medium">{notice.provider}</span>: <code className="text-zinc-400">{notice.addresses.join(", ")}</code></li>)}
+            </ul>
+            <p className="mt-3 text-xs leading-relaxed text-zinc-500">
+              {cdnOnly
+                ? "These addresses belong to a content delivery network. You would be checking the provider's servers in front of your site, not your own server, and its rules may not allow that."
+                : "These addresses are rented from a cloud provider. The host may well be yours, but providers have their own rules for security testing, and an address can be shared or reassigned."}
+              {" "}Nothing has been scanned yet.
+            </p>
+            <div className="mt-5 flex justify-end gap-2"><button onClick={() => setHostingToConfirm(null)} className="rounded-lg border border-white/10 px-3 py-2 text-[10px] font-medium text-zinc-400 hover:bg-white/[0.05]">Cancel</button><button onClick={confirmHosting} className="rounded-lg bg-red-600 px-3 py-2 text-[10px] font-semibold text-white hover:bg-red-500">It is mine, start scan</button></div>
+          </section>
+        </div>;
+      })()}
       {rangeToConfirm && (() => {
         const target = rangeToConfirm.environment.targets[rangeToConfirm.targetIndex];
         const addressCount = target ? addressCountFor(target) : null;

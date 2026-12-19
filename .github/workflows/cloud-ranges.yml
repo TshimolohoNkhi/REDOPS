@@ -1,0 +1,42 @@
+name: Cloud provider ranges check
+
+# redOps warns before scanning a host on a cloud or CDN network, using a saved copy of
+# the address lists those providers publish (redOps/data/cloud-provider-ranges.json).
+# Once a week this job downloads every provider's live list and checks two things:
+# each list still has the shape the script expects (a provider that changed its format
+# would silently stop warning), and the saved copy is not older than 45 days. The lists
+# change every few days, so unlike the IANA check this does not demand an exact match.
+# A failure shows a red cross and sends a notification. It changes nothing by itself.
+# See docs/adr/0006-cloud-provider-warning.md.
+
+on:
+  schedule:
+    # Mondays at 05:41 UTC (not on the hour, when GitHub is busiest).
+    - cron: "41 5 * * 1"
+  # Adds a "Run workflow" button on the Actions tab, to check at any time.
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Provider feeds parse and the saved copy is fresh
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: redOps
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: redOps/package-lock.json
+
+      - run: npm ci --ignore-scripts
+
+      - name: Check the provider feeds and the saved copy
+        run: npm run check:cloud-ranges

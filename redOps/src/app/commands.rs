@@ -1,5 +1,6 @@
 use std::{future::Future, sync::Arc};
 
+use serde::Serialize;
 use tauri::State;
 
 use crate::{
@@ -10,18 +11,49 @@ use crate::{
     },
     execution::{self, RunScanRequest, ScanRun},
     jobs::{self, Finish, ScanControl, ScanJob},
-    safety::{self, ScanRequest},
+    safety::{self, HostingNotice, ScanRequest},
     storage::Storage,
 };
 
+/// What a scan command answers: the scan started, or the user must confirm something first.
+/// The screen reads `status` to tell the two apart.
+#[derive(Debug, Serialize)]
+#[serde(
+    tag = "status",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum StartOutcome {
+    Started {
+        job: ScanJob,
+    },
+    /// The host is on a cloud or CDN network. Nothing has been scanned. The screen shows
+    /// the warning, and asks again with `hostingConfirmed` set if the user goes ahead.
+    NeedsHostingConfirmation {
+        target: String,
+        notices: Vec<HostingNotice>,
+    },
+}
+
+#[derive(Debug)]
+enum Begun {
+    Ready(Assessment, ScanJob, Arc<ScanControl>),
+    NeedsHostingConfirmation {
+        target: String,
+        notices: Vec<HostingNotice>,
+    },
+}
+
 /// Everything a scan command does before the scan itself, so the screen hears
-/// about a refusal right away: load the assessment, run the safety gate, refuse a
-/// second scan on the same target, and write down that the scan has started.
+/// about a refusal right away: load the assessment, run the safety gate, ask the user
+/// to confirm a cloud or CDN host, refuse a second scan on the same target, and write
+/// down that the scan has started.
 async fn begin_scan(
     state: &AppState,
     assessment_id: &str,
     request: ScanRequest<'_>,
-) -> Result<(Assessment, ScanJob, Arc<ScanControl>), String> {
+    hosting_confirmed: bool,
+) -> Result<Begun, String> {
     let assessment = state
         .storage
         .get_assessment(assessment_id)
@@ -29,13 +61,27 @@ async fn begin_scan(
         .ok_or_else(|| "Assessment not found".to_string())?;
     // The scan re-checks this itself before connecting; this is the early refusal.
     let approved = safety::authorize_scan(&assessment, &request)?;
+    let target = safety::target_label(&approved.target);
 
-    let mut job = ScanJob::new(
-        &assessment.id,
-        request.kind,
-        request.environment,
-        safety::target_label(&approved.target),
-    );
+    // A host on a cloud or CDN network may still be the user's own, so this only asks.
+    // Only a host scan can reach one: a single-port check is limited to this machine, and
+    // a range to private addresses. The scan looks the name up again itself and records
+    // what it really used; this lookup is for the question.
+    let names_one_host = request.kind == safety::ScanKind::HostPorts;
+    if names_one_host && !hosting_confirmed {
+        let addresses = safety::resolve_approved_host(
+            &approved.target.address,
+            approved.target.port.unwrap_or(0),
+            &approved.limits,
+        )
+        .await?;
+        let notices = safety::hosting_notices(&addresses);
+        if !notices.is_empty() {
+            return Ok(Begun::NeedsHostingConfirmation { target, notices });
+        }
+    }
+
+    let mut job = ScanJob::new(&assessment.id, request.kind, request.environment, target);
     job.machine_id = Some(state.machine_id.clone());
     let control = ScanControl::new();
     state
@@ -45,7 +91,7 @@ async fn begin_scan(
         state.scans.finish(&job.id);
         return Err(error);
     }
-    Ok((assessment, job, control))
+    Ok(Begun::Ready(assessment, job, control))
 }
 
 /// Runs a scan in the background and records how it ended. If the scan crashes,
@@ -112,8 +158,8 @@ pub async fn list_scan_runs(
 pub async fn run_target_check(
     request: RunScanRequest,
     state: State<'_, AppState>,
-) -> Result<ScanJob, String> {
-    let (assessment, job, control) = begin_scan(
+) -> Result<StartOutcome, String> {
+    let begun = begin_scan(
         &state,
         &request.assessment_id,
         ScanRequest {
@@ -123,22 +169,31 @@ pub async fn run_target_check(
             expected_target: &request.expected_target,
             range_confirmed: false,
         },
+        request.hosting_confirmed,
     )
     .await?;
+    let (assessment, job, control) = match begun {
+        Begun::Ready(assessment, job, control) => (assessment, job, control),
+        Begun::NeedsHostingConfirmation { target, notices } => {
+            return Ok(StartOutcome::NeedsHostingConfirmation { target, notices });
+        }
+    };
 
     let (id, scan_control) = (job.id.clone(), control.clone());
-    Ok(spawn_scan(
-        &state,
-        job,
-        control,
-        async move {
-            execution::run_target_check_controlled(&assessment, &request, &scan_control).await
-        },
-        move |storage, mut run: ScanRun| {
-            run.id = id;
-            async move { storage.save_scan_run(&run).await }
-        },
-    ))
+    Ok(StartOutcome::Started {
+        job: spawn_scan(
+            &state,
+            job,
+            control,
+            async move {
+                execution::run_target_check_controlled(&assessment, &request, &scan_control).await
+            },
+            move |storage, mut run: ScanRun| {
+                run.id = id;
+                async move { storage.save_scan_run(&run).await }
+            },
+        ),
+    })
 }
 
 #[tauri::command]
@@ -155,8 +210,8 @@ pub async fn list_discovery_runs(
 pub async fn discover_host_ports(
     request: DiscoverHostRequest,
     state: State<'_, AppState>,
-) -> Result<ScanJob, String> {
-    let (assessment, job, control) = begin_scan(
+) -> Result<StartOutcome, String> {
+    let begun = begin_scan(
         &state,
         &request.assessment_id,
         ScanRequest {
@@ -166,24 +221,33 @@ pub async fn discover_host_ports(
             expected_target: &request.expected_target,
             range_confirmed: false,
         },
+        request.hosting_confirmed,
     )
     .await?;
+    let (assessment, job, control) = match begun {
+        Begun::Ready(assessment, job, control) => (assessment, job, control),
+        Begun::NeedsHostingConfirmation { target, notices } => {
+            return Ok(StartOutcome::NeedsHostingConfirmation { target, notices });
+        }
+    };
 
     let (id, scan_control) = (job.id.clone(), control.clone());
-    Ok(spawn_scan(
-        &state,
-        job,
-        control,
-        async move {
-            discovery::discover_host_controlled(&assessment, &request, &scan_control)
-                .await
-                .map(|(run, finish)| (Some(run), finish))
-        },
-        move |storage, mut run: HostDiscoveryRun| {
-            run.id = id;
-            async move { storage.save_discovery_run(&run).await }
-        },
-    ))
+    Ok(StartOutcome::Started {
+        job: spawn_scan(
+            &state,
+            job,
+            control,
+            async move {
+                discovery::discover_host_controlled(&assessment, &request, &scan_control)
+                    .await
+                    .map(|(run, finish)| (Some(run), finish))
+            },
+            move |storage, mut run: HostDiscoveryRun| {
+                run.id = id;
+                async move { storage.save_discovery_run(&run).await }
+            },
+        ),
+    })
 }
 
 #[tauri::command]
@@ -204,8 +268,8 @@ pub async fn list_network_discovery_runs(
 pub async fn discover_network_range(
     request: DiscoverNetworkRequest,
     state: State<'_, AppState>,
-) -> Result<ScanJob, String> {
-    let (assessment, job, control) = begin_scan(
+) -> Result<StartOutcome, String> {
+    let begun = begin_scan(
         &state,
         &request.assessment_id,
         ScanRequest {
@@ -215,24 +279,33 @@ pub async fn discover_network_range(
             expected_target: &request.expected_target,
             range_confirmed: request.confirmed,
         },
+        false, // a range is private addresses only, so there is no cloud network to confirm
     )
     .await?;
+    let (assessment, job, control) = match begun {
+        Begun::Ready(assessment, job, control) => (assessment, job, control),
+        Begun::NeedsHostingConfirmation { target, notices } => {
+            return Ok(StartOutcome::NeedsHostingConfirmation { target, notices });
+        }
+    };
 
     let (id, scan_control) = (job.id.clone(), control.clone());
-    Ok(spawn_scan(
-        &state,
-        job,
-        control,
-        async move {
-            discovery::discover_network_controlled(&assessment, &request, &scan_control)
-                .await
-                .map(|(run, finish)| (Some(run), finish))
-        },
-        move |storage, mut run: NetworkDiscoveryRun| {
-            run.id = id;
-            async move { storage.save_network_discovery_run(&run).await }
-        },
-    ))
+    Ok(StartOutcome::Started {
+        job: spawn_scan(
+            &state,
+            job,
+            control,
+            async move {
+                discovery::discover_network_controlled(&assessment, &request, &scan_control)
+                    .await
+                    .map(|(run, finish)| (Some(run), finish))
+            },
+            move |storage, mut run: NetworkDiscoveryRun| {
+                run.id = id;
+                async move { storage.save_network_discovery_run(&run).await }
+            },
+        ),
+    })
 }
 
 #[tauri::command]
@@ -339,25 +412,52 @@ mod tests {
             environment: EnvironmentKind::Development,
             target_index: 0,
             expected_target: shown.to_owned(),
+            hosting_confirmed: false,
         }
     }
 
+    /// Asks to start a scan and returns whatever the command layer decided.
+    async fn begin_asking(
+        state: &AppState,
+        assessment_id: &str,
+        kind: ScanKind,
+        shown: &str,
+        hosting_confirmed: bool,
+    ) -> Result<Begun, String> {
+        begin_scan(
+            state,
+            assessment_id,
+            ScanRequest {
+                kind,
+                environment: EnvironmentKind::Development,
+                target_index: 0,
+                expected_target: shown,
+                range_confirmed: false,
+            },
+            hosting_confirmed,
+        )
+        .await
+    }
+
+    /// Starts a scan on the local test target, which is never a cloud, so it is never asked about.
     async fn begin(
         state: &AppState,
         request: &DiscoverHostRequest,
     ) -> Result<(Assessment, ScanJob, Arc<ScanControl>), String> {
-        begin_scan(
+        match begin_asking(
             state,
             &request.assessment_id,
-            ScanRequest {
-                kind: ScanKind::HostPorts,
-                environment: request.environment,
-                target_index: request.target_index,
-                expected_target: &request.expected_target,
-                range_confirmed: false,
-            },
+            ScanKind::HostPorts,
+            &request.expected_target,
+            false,
         )
-        .await
+        .await?
+        {
+            Begun::Ready(assessment, job, control) => Ok((assessment, job, control)),
+            Begun::NeedsHostingConfirmation { target, .. } => {
+                panic!("{target} unexpectedly needs a cloud confirmation")
+            }
+        }
     }
 
     /// Starts a real host scan the way the command does, but held paused at the
@@ -580,5 +680,165 @@ mod tests {
         assert!(ended.reason.unwrap().contains("unexpectedly"));
         // The target can be scanned again; the crash did not leave it locked.
         begin(&state, &host_request("127.0.0.1")).await.unwrap();
+    }
+
+    // ---------- cloud and CDN hosts ----------
+
+    /// A second assessment whose host is a Cloudflare address. No test ever scans it:
+    /// these only check what happens before a scan would start.
+    async fn with_a_cdn_assessment(state: &AppState) {
+        let mut cdn = assessment();
+        cdn.id = "a2".to_owned();
+        cdn.environments[0].targets = vec![AssessmentTarget {
+            kind: TargetKind::Host,
+            address: "104.16.0.1".to_owned(),
+            port: None,
+        }];
+        state.storage.save_assessment(&cdn).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_host_on_a_cdn_network_must_be_confirmed_before_anything_starts() {
+        let Some(db) = TestDb::create().await else {
+            return;
+        };
+        let state = app_state(&db).await;
+        with_a_cdn_assessment(&state).await;
+
+        let begun = begin_asking(&state, "a2", ScanKind::HostPorts, "104.16.0.1", false)
+            .await
+            .unwrap();
+        let Begun::NeedsHostingConfirmation { target, notices } = begun else {
+            panic!("a Cloudflare address should ask for confirmation first");
+        };
+        assert_eq!(target, "104.16.0.1");
+        assert_eq!(notices.len(), 1);
+        assert_eq!(notices[0].provider, "Cloudflare");
+        assert_eq!(notices[0].kind, safety::HostingKind::Cdn);
+        assert_eq!(notices[0].addresses, ["104.16.0.1"]);
+
+        // Asking must leave nothing behind: no scan registered, no job recorded.
+        assert!(state.scans.snapshot("a2").is_empty());
+        assert!(state.storage.list_scan_jobs("a2").await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn once_confirmed_the_same_scan_is_allowed_to_start() {
+        let Some(db) = TestDb::create().await else {
+            return;
+        };
+        let state = app_state(&db).await;
+        with_a_cdn_assessment(&state).await;
+
+        let begun = begin_asking(&state, "a2", ScanKind::HostPorts, "104.16.0.1", true)
+            .await
+            .unwrap();
+        let Begun::Ready(_, job, _) = begun else {
+            panic!("a confirmed scan should start");
+        };
+        assert_eq!(job.target, "104.16.0.1");
+        assert_eq!(state.scans.snapshot("a2").len(), 1);
+        assert_eq!(state.storage.list_scan_jobs("a2").await.unwrap().len(), 1);
+        // The test only checked the start; it never connects. Free the target.
+        state.scans.finish(&job.id);
+    }
+
+    #[tokio::test]
+    async fn a_single_port_check_can_never_reach_a_cloud_host_at_all() {
+        // Single-port checks are limited to this machine, so the question never comes up:
+        // the safety gate refuses a cloud address before the question would be asked.
+        let Some(db) = TestDb::create().await else {
+            return;
+        };
+        let state = app_state(&db).await;
+        let mut cdn = assessment();
+        cdn.id = "a2".to_owned();
+        cdn.environments[0].targets = vec![AssessmentTarget {
+            kind: TargetKind::LocalService,
+            address: "104.16.0.1".to_owned(),
+            port: Some(443),
+        }];
+        state.storage.save_assessment(&cdn).await.unwrap();
+        let error = begin_asking(&state, "a2", ScanKind::SinglePort, "104.16.0.1:443", true)
+            .await
+            .unwrap_err();
+        assert!(error.contains("localhost"), "{error}");
+    }
+
+    #[tokio::test]
+    async fn your_own_machine_is_never_asked_about() {
+        let Some(db) = TestDb::create().await else {
+            return;
+        };
+        let state = app_state(&db).await;
+        let begun = begin_asking(&state, "a1", ScanKind::HostPorts, "127.0.0.1", false)
+            .await
+            .unwrap();
+        let Begun::Ready(_, job, _) = begun else {
+            panic!("localhost should start without a question");
+        };
+        state.scans.finish(&job.id);
+    }
+
+    #[tokio::test]
+    async fn a_confirmation_does_not_get_around_the_other_checks() {
+        let Some(db) = TestDb::create().await else {
+            return;
+        };
+        let state = app_state(&db).await;
+        with_a_cdn_assessment(&state).await;
+        // Confirming a cloud host does not excuse a changed target.
+        let error = begin_asking(&state, "a2", ScanKind::HostPorts, "10.9.9.9", true)
+            .await
+            .unwrap_err();
+        assert!(error.contains("changed"), "{error}");
+    }
+
+    // ---------- what the screen receives ----------
+
+    #[test]
+    fn the_screen_receives_a_tagged_answer_with_camel_case_names() {
+        let ask = StartOutcome::NeedsHostingConfirmation {
+            target: "104.16.0.1".to_owned(),
+            notices: vec![HostingNotice {
+                provider: "Cloudflare".to_owned(),
+                kind: safety::HostingKind::Cdn,
+                addresses: vec!["104.16.0.1".to_owned()],
+            }],
+        };
+        assert_eq!(
+            serde_json::to_value(&ask).unwrap(),
+            serde_json::json!({
+                "status": "needsHostingConfirmation",
+                "target": "104.16.0.1",
+                "notices": [{"provider": "Cloudflare", "kind": "cdn", "addresses": ["104.16.0.1"]}],
+            })
+        );
+
+        let job = ScanJob::new(
+            "a1",
+            ScanKind::HostPorts,
+            EnvironmentKind::Development,
+            "h".to_owned(),
+        );
+        let started = serde_json::to_value(StartOutcome::Started { job }).unwrap();
+        assert_eq!(started["status"], "started");
+        assert_eq!(started["job"]["assessmentId"], "a1");
+        assert_eq!(started["job"]["progressTotal"], 0);
+    }
+
+    #[test]
+    fn a_request_without_the_confirmation_flag_means_not_confirmed() {
+        // Older screens, and any doctored request, must not be treated as confirmed.
+        let request: DiscoverHostRequest = serde_json::from_str(
+            r#"{"assessmentId":"a1","environment":"development","targetIndex":0,"expectedTarget":"h"}"#,
+        )
+        .unwrap();
+        assert!(!request.hosting_confirmed);
+        let request: DiscoverHostRequest = serde_json::from_str(
+            r#"{"assessmentId":"a1","environment":"development","targetIndex":0,"expectedTarget":"h","hostingConfirmed":true}"#,
+        )
+        .unwrap();
+        assert!(request.hosting_confirmed);
     }
 }

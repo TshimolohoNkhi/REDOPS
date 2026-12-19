@@ -27,6 +27,9 @@ pub struct DiscoverHostRequest {
     pub target_index: usize,
     // The target as the screen showed it; a changed target is refused.
     pub expected_target: String,
+    // The user was warned that this host is on a cloud or CDN network and confirmed it.
+    #[serde(default)]
+    pub hosting_confirmed: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -734,6 +737,7 @@ mod tests {
             environment,
             target_index,
             expected_target: shown.to_owned(),
+            hosting_confirmed: false,
         }
     }
 

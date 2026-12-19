@@ -1376,6 +1376,7 @@ pub(crate) mod tests {
                 addresses: vec!["10.0.0.1".to_owned(), "10.0.0.2".to_owned()],
                 limits: crate::safety::ScanLimits::for_kind(crate::safety::ScanKind::NetworkRange),
                 approved_at: 1_700_000_000,
+                hosting_providers: vec!["Amazon Web Services".to_owned()],
             }),
         }
     }

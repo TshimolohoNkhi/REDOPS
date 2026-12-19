@@ -51,7 +51,21 @@ export type ApprovedScope = {
     maxRunSeconds: number;
   };
   approvedAt: number;
+  // Cloud or CDN providers whose networks the addresses belong to. Older runs have none.
+  hostingProviders?: string[];
 };
+
+// What a scan command answers: it started, or the host is on a cloud or CDN network
+// and the user must confirm before anything is scanned.
+export type HostingNotice = {
+  provider: string;
+  kind: "cloud" | "cdn";
+  addresses: string[];
+};
+
+export type StartOutcome =
+  | { status: "started"; job: ScanJob }
+  | { status: "needsHostingConfirmation"; target: string; notices: HostingNotice[] };
 
 export type ScanRun = {
   id: string;

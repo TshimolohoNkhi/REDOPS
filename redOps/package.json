@@ -7,10 +7,12 @@
     "dev": "vite --host 127.0.0.1 --port 1420 --strictPort",
     "build": "vite build",
     "tauri": "tauri",
-    "test": "vitest run && node --test scripts/update-special-addresses.test.mjs",
+    "test": "vitest run && node --test scripts/update-special-addresses.test.mjs scripts/update-cloud-ranges.test.mjs",
     "typecheck": "tsc --noEmit",
     "update:special-addresses": "node scripts/update-special-addresses.mjs",
-    "check:special-addresses": "node scripts/update-special-addresses.mjs --check"
+    "check:special-addresses": "node scripts/update-special-addresses.mjs --check",
+    "update:cloud-ranges": "node scripts/update-cloud-ranges.mjs",
+    "check:cloud-ranges": "node scripts/update-cloud-ranges.mjs --check"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.0.0",
